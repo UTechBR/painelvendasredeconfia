@@ -627,9 +627,9 @@ export function filtrarPorData(leads, { tipo = 'chegada', de = '', ate = '', pap
 // Lead que continua "Não contatado" por mais tempo que o limite do produto passa a valer como Perdido (Expirado).
 // É calculado na hora de mostrar (não grava nada): vale para todos os perfis, sem depender de quem está com o painel aberto.
 export const MOTIVO_EXPIRADO = 'Expirado';
-export const EXPIRA_CLT_HORAS = 48;
+export const EXPIRA_CLT_HORAS = 24;
 
-// Limite do produto em horas (0 = não expira). Sem valor cadastrado, o CLT usa 48 h.
+// Limite do produto em horas (0 = não expira). Sem valor cadastrado, o CLT usa 24 h.
 export function horasExpiracao(produto) {
   if (!produto) return 0;
   if (Number.isFinite(produto.expiraHoras)) return Math.max(0, Math.floor(produto.expiraHoras));
