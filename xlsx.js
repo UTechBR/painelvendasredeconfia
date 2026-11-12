@@ -59,6 +59,9 @@ function lerZip(buffer) {
 }
 
 const xml = (texto) => new DOMParser().parseFromString(texto, 'application/xml');
+// Alguns programas (extratores, sistemas de banco) gravam o XML com prefixo (<x:row>, <x:c>).
+// getElementsByTagName('row') não enxerga isso; o curinga de namespace enxerga os dois jeitos.
+const tags = (no, nome) => no.getElementsByTagNameNS('*', nome);
 
 export async function lerXlsx(buffer) {
   const ler = lerZip(buffer);
@@ -68,9 +71,9 @@ export async function lerXlsx(buffer) {
   const wb = await ler('xl/workbook.xml');
   const rels = await ler('xl/_rels/workbook.xml.rels');
   if (wb && rels) {
-    const primeira = xml(wb).getElementsByTagName('sheet')[0];
-    const rid = primeira?.getAttribute('r:id');
-    for (const r of xml(rels).getElementsByTagName('Relationship')) {
+    const primeira = tags(xml(wb), 'sheet')[0];
+    const rid = primeira?.getAttribute('r:id') ?? primeira?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+    for (const r of tags(xml(rels), 'Relationship')) {
       if (r.getAttribute('Id') === rid) {
         const alvo = r.getAttribute('Target');
         caminho = alvo.startsWith('/') ? alvo.slice(1) : `xl/${alvo}`;
@@ -83,21 +86,24 @@ export async function lerXlsx(buffer) {
   const compartilhadas = [];
   const ss = await ler('xl/sharedStrings.xml');
   if (ss) {
-    for (const si of xml(ss).getElementsByTagName('si')) {
-      compartilhadas.push(Array.from(si.getElementsByTagName('t')).map((t) => t.textContent).join(''));
+    for (const si of tags(xml(ss), 'si')) {
+      compartilhadas.push(Array.from(tags(si, 't')).map((t) => t.textContent).join(''));
     }
   }
 
   const linhas = [];
-  for (const row of xml(planilha).getElementsByTagName('row')) {
+  for (const row of tags(xml(planilha), 'row')) {
     const linha = [];
-    for (const c of row.getElementsByTagName('c')) {
-      const col = indiceColuna(c.getAttribute('r') || 'A1');
+    let seguinte = 0; // células sem o atributo "r" (posição) vêm em ordem, uma após a outra
+    for (const c of tags(row, 'c')) {
+      const ref = c.getAttribute('r');
+      const col = ref ? indiceColuna(ref) : seguinte;
+      seguinte = col + 1;
       const tipo = c.getAttribute('t');
-      const v = c.getElementsByTagName('v')[0]?.textContent ?? '';
+      const v = tags(c, 'v')[0]?.textContent ?? '';
       let valor = v;
       if (tipo === 's') valor = compartilhadas[Number(v)] ?? '';
-      else if (tipo === 'inlineStr') valor = Array.from(c.getElementsByTagName('t')).map((t) => t.textContent).join('');
+      else if (tipo === 'inlineStr') valor = Array.from(tags(c, 't')).map((t) => t.textContent).join('');
       else if (tipo === 'b') valor = v === '1' ? 'VERDADEIRO' : 'FALSO';
       else if (tipo !== 'str' && /e/i.test(v) && !Number.isNaN(Number(v))) valor = String(Number(v));
       linha[col] = valor;
