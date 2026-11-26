@@ -3,7 +3,7 @@
 
 Painel web para importar bases de leads (Saque complementar, CNC e CLT), distribuir entre as lojas e os consultores, registrar vendas (com 3 indicações obrigatórias) e acompanhar a conversão.
 
-**Perfis:** Administrador → Diretor → Supervisor (1 por loja) → Consultor.
+**Perfis:** Administrador → Coordenador → Supervisor (1 por loja) → Consultor.
 
 ## Arquivos
 
@@ -25,27 +25,27 @@ Painel web para importar bases de leads (Saque complementar, CNC e CLT), distrib
 5. **Publicar as regras.** *Firestore Database → Regras* → apague tudo → cole o conteúdo de `firestore.rules` → *Publicar*. **Sem isso o painel não funciona e os dados ficam desprotegidos.**
 6. **Publicar o site.** Crie um repositório no GitHub, envie os arquivos da tabela acima (coluna "Sim") → *Settings → Pages → Branch: main → Save*. O endereço aparece na mesma tela.
 7. **Primeiro acesso (faça logo depois do passo 6).** Abra o endereço: aparece *Primeiro acesso*. Crie o administrador (você). Essa tela só aparece uma vez; depois dela, ninguém mais consegue criar administrador.
-8. **Montar a estrutura.** No painel: *Equipe → Carregar estrutura (planilha)* → escolha a planilha de funcionários (colunas Nomes, Loja, Cargo). Baixe a lista de senhas provisórias e entregue uma a uma. Depois *Novo usuário* → o diretor → cargo **Diretor**.
-9. **Rotina.** *Importar* (você) → *Distribuir* (o diretor envia às lojas) → *Distribuir* (cada supervisor passa aos consultores) → consultores trabalham os leads → *Relatório*.
+8. **Montar a estrutura.** No painel: *Equipe → Carregar estrutura (planilha)* → escolha a planilha de funcionários (colunas Nomes, Loja, Cargo). Baixe a lista de senhas provisórias e entregue uma a uma. Depois *Novo usuário* → o coordenador → cargo **Coordenador**.
+9. **Rotina.** *Importar* (você) → *Distribuir* (o coordenador envia às lojas) → *Distribuir* (cada supervisor passa aos consultores) → consultores trabalham os leads → *Relatório*.
 
 ## Como funciona no dia a dia
 
 - **Importar:** escolha o produto, diga de onde vieram os leads e envie `.xlsx` ou `.csv` com as colunas NOME e CPF (telefone opcional; as outras colunas ficam na ficha). CPF inválido ou repetido é ignorado e listado. Reimportar o mesmo arquivo não duplica.
 - **Distribuir:** tabela com os destinos nas linhas e os produtos nas colunas. *Dividir tudo igualmente* preenche tudo; ajuste os números se quiser e clique em *Enviar*.
 - **Venda fechada:** o consultor precisa informar 3 indicações (nome e CPF). Elas viram leads novos para ele, com origem "Indicação de …".
-- **Senha esquecida:** o diretor redefine a do supervisor, o supervisor a do consultor, o administrador a de qualquer um (*Equipe → Redefinir senha*). A pessoa troca a senha provisória no primeiro acesso.
+- **Senha esquecida:** o coordenador redefine a do supervisor, o supervisor a do consultor, o administrador a de qualquer um (*Equipe → Redefinir senha*). A pessoa troca a senha provisória no primeiro acesso.
 
 ## Conferir a segurança depois de publicar (5 minutos)
 
 1. Entre como consultor: só aparecem os leads dele e nenhuma aba além de *Leads*.
 2. Entre como supervisor de uma loja: não aparecem leads nem pessoas de outras lojas.
-3. Entre como diretor: ele não vê a aba *Importar* e não consegue editar um lead.
+3. Entre como coordenador: ele não vê a aba *Importar* e não consegue editar um lead.
 4. Tente abrir o endereço em outro navegador sem login: só a tela de entrada aparece.
 5. Em *Firestore → Regras → Playground*, simule leitura de `leads/qualquer` sem estar logado: deve ser **negado**.
 
 ## Limites do plano gratuito do Firebase (Spark)
 
-Cota por dia: **50 mil leituras** e **20 mil gravações**. Cada vez que o administrador ou o diretor abrem o painel, são lidos todos os leads (1 leitura por lead). Importar N leads gasta N gravações; distribuir N leads gasta outras N.
+Cota por dia: **50 mil leituras** e **20 mil gravações**. Cada vez que o administrador ou o coordenador abrem o painel, são lidos todos os leads (1 leitura por lead). Importar N leads gasta N gravações; distribuir N leads gasta outras N.
 
 - Até uns 5 mil leads em uso, o gratuito costuma bastar.
 - Passou disso: troque para o plano **Blaze** (paga só o que usar, centavos nesse volume) e crie um alerta de orçamento em *Uso e faturamento*.

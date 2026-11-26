@@ -6,6 +6,8 @@ import { firebaseConfig } from './firebase-config.js';
 import * as L from './logic.js';
 import { lerXlsx } from './xlsx.js';
 import { iniciarRede } from './fundo.js';
+import { bmgApi } from './bmg-config.js';
+import { blocoBmg } from './bmg.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -550,7 +552,7 @@ function iniciarLembretes() {
   tiquePainel();
 }
 
-// ---------- distribuição pendente: faixa do supervisor, aviso de cobrança e quadro do gerente ----------
+// ---------- distribuição pendente: faixa do supervisor, aviso de cobrança e quadro do coordenador ----------
 function minhaPendencia() {
   if (!ehSupervisor() || !estado.leadsPronto || !estado.me.lojaId) return null;
   return L.pendenciasDistribuicao(leadsLista()).find((p) => p.lojaId === estado.me.lojaId) || null;
@@ -610,12 +612,12 @@ async function cobrarLoja(p, supervisor) {
   }
 }
 
-// Quadro do Admin: lotes que o Gerente Geral ainda não enviou (total ou em parte) às lojas.
+// Quadro do Admin: lotes que o Coordenador ainda não enviou (total ou em parte) às lojas.
 function quadroGerente() {
   if (!estado.leadsPronto) return null;
   const lista = L.pendenciasGerente(leadsLista());
-  const titulo = h('h2', { text: 'Aguardando o Gerente Geral' });
-  if (!lista.length) return h('div', { class: 'cartao' }, titulo, h('p', { class: 'ok-pend', text: 'Gerente Geral já enviou tudo às lojas ✓' }));
+  const titulo = h('h2', { text: 'Aguardando o Coordenador' });
+  if (!lista.length) return h('div', { class: 'cartao' }, titulo, h('p', { class: 'ok-pend', text: 'Coordenador já enviou tudo às lojas ✓' }));
   const nomeLote = (id) => estado.lotes.find((x) => x.id === id)?.nome || id;
   return h('div', { class: 'cartao' }, titulo, h('div', { class: 'tabela-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, h('th', { text: 'Lote' }), h('th', { text: 'Produto' }), h('th', { class: 'num', text: 'Sem loja' }), h('th', { class: 'num', text: 'Total' }), h('th', { text: 'Parados há' }))),
@@ -627,7 +629,7 @@ function quadroGerente() {
       h('td', {}, h('span', { class: `atraso ${g.nivel}`, text: g.dias === 0 ? 'hoje' : L.plural(g.dias, 'dia', 'dias') }))))))));
 }
 
-// Quadro do Gerente Geral / Admin: lojas com leads parados, as mais atrasadas primeiro.
+// Quadro do Coordenador / Admin: lojas com leads parados, as mais atrasadas primeiro.
 function quadroPendencias() {
   if (!estado.leadsPronto) return null;
   const lista = L.pendenciasDistribuicao(leadsLista());
@@ -985,6 +987,11 @@ function abrirFicha(leadId) {
     }
   });
 
+  // CLT: simulação no BMG (só aparece se o servidor-ponte estiver configurado em bmg-config.js)
+  if (lead.produtoId === 'clt' && !ehDiretor()) {
+    const bmg = blocoBmg({ h, api: bmgApi, lead: { id: leadId, telefone: lead.telefone }, pegarToken: () => auth.currentUser.getIdToken(), avisar: aviso });
+    if (bmg) corpo.append(bmg);
+  }
   corpo.append(
     h('label', { text: 'Situação' }), h('div', { class: 'status-opcoes' }, botoesStatus), textoStatus,
     blocoRetorno, blocoMotivo, blocoVenda, campo('Observação', obs), erroGeral);
@@ -1269,7 +1276,7 @@ function viewRelatorio() {
         h('tbody', {}, rel.produtos.map((p) => h('tr', {}, h('td', { text: nomeProduto(p.id) }), h('td', { class: 'num', text: p.leads }), h('td', { class: 'num', text: p.vendas }), h('td', { class: 'num' }, L.formatarPct(p.conv), barra(p.conv)))))))));
   }
 
-  // por loja (diretoria / admin) — loja e supervisor são a mesma linha
+  // por loja (coordenador / admin) — loja e supervisor são a mesma linha
   if (verTudo()) {
     const porId = new Map(rel.lojas.map((l) => [l.id, l]));
     const linhas = lojasAtivas().map((l) => porId.get(l.id) || { id: l.id, leads: 0, vendas: 0, conv: null, porProduto: {}, indic: { leads: 0, vendas: 0 } })
@@ -1587,6 +1594,18 @@ function viewImportar() {
   const produto = h('select', { required: true }, h('option', { value: '', text: 'Escolha…' }), produtosAtivos().map((p) => h('option', { value: p.id, text: p.nome })));
   const origem = h('input', { type: 'text', maxlength: '60', placeholder: 'Ex.: Base Saque Outubro, Campanha Instagram' });
   const arquivo = h('input', { type: 'file', accept: '.xlsx,.csv,.txt' });
+  const destino = h('select', {},
+    h('option', { value: '', text: 'O Coordenador divide entre as lojas (padrão)' }),
+    h('option', { value: '*', text: 'Direto para os supervisores, dividido igual entre as lojas' }),
+    lojasAtivas().map((l) => h('option', { value: l.id, text: `Direto para o supervisor da loja ${l.nome}` })));
+  let destinoMexido = false; // se a pessoa escolheu, o painel para de sugerir
+  destino.addEventListener('change', () => { destinoMexido = true; });
+  const sugerirDestino = () => {
+    if (destinoMexido) return;
+    destino.value = L.envioDiretoPadrao(produto.value ? nomeProduto(produto.value) : '', origem.value) ? '*' : '';
+  };
+  produto.addEventListener('change', sugerirDestino);
+  origem.addEventListener('input', sugerirDestino);
   const saida = h('div', {});
   let preparado = null;
 
@@ -1647,14 +1666,18 @@ function viewImportar() {
     const p = preparado;
     try {
       const nomeLote = `${nomeProduto(p.produtoId)} · ${p.origem} · ${agoraBr()}`;
+      const lojaIds = lojasAtivas().map((x) => x.id);
+      if (destino.value === '*' && !lojaIds.length) { aviso('Não há loja ativa para receber os leads.', 'erro'); botao.disabled = false; return; }
+      const lojaDe = L.destinoDosLeads(p.leads.length, destino.value, lojaIds);
+      const direto = Boolean(destino.value);
       const ops = [[doc(db, 'lotes', p.loteId), { nome: nomeLote, produtoId: p.produtoId, origem: p.origem, total: p.leads.length, criadoEm: serverTimestamp(), criadoPor: estado.me.nome }, 'set']];
-      p.leads.forEach((l) => ops.push([doc(db, 'leads', l.id), {
+      p.leads.forEach((l, i) => ops.push([doc(db, 'leads', l.id), {
         nome: l.nome, cpf: l.cpf, telefone: l.telefone, produtoId: l.produtoId, loteId: l.loteId, origem: l.origem, extras: l.extras, ord: l.ord,
-        lojaId: null, consultorId: null, status: 'novo', motivo: '', obs: '', vendaEm: '', indicacoes: [], indicacao: false, indicadoPor: '', indicadoDe: '',
+        lojaId: lojaDe[i], ...(direto ? { enviadoEm: serverTimestamp() } : {}), consultorId: null, status: 'novo', motivo: '', obs: '', vendaEm: '', indicacoes: [], indicacao: false, indicadoPor: '', indicadoDe: '',
         criadoEm: serverTimestamp(), hist: [],
       }, 'set']));
       await gravarEmLotes(ops);
-      aviso(`${p.leads.length} leads importados.`);
+      aviso(direto ? `${p.leads.length} leads importados e enviados direto aos supervisores.` : `${p.leads.length} leads importados.`);
       estado.importarEmUso = false;
       estado.aba = 'distribuir';
       telaApp();
@@ -1700,10 +1723,11 @@ function viewImportar() {
         h('td', { class: 'num' }, h('button', { class: 'btn sec peq', text: 'Excluir', onclick: () => excluirLote(lt) })))))))) : null;
 
   estado.importarEmUso = false;
-  [produto, origem, arquivo].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
+  [produto, origem, arquivo, destino].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
   return h('div', {}, h('div', { class: 'cartao' }, h('h2', { text: 'Importar leads' }),
     h('p', { class: 'dica', text: 'A planilha precisa ter as colunas NOME e CPF. Telefone é opcional; as outras colunas ficam guardadas na ficha do lead.' }),
-    h('div', { class: 'linha' }, campo('Produto', produto), campo('De onde vieram esses leads?', origem, 'Obrigatório. Aparece em cada lead.'), campo('Arquivo (.xlsx ou .csv)', arquivo))), saida, listaLotes);
+    h('div', { class: 'linha' }, campo('Produto', produto), campo('De onde vieram esses leads?', origem, 'Obrigatório. Aparece em cada lead.'), campo('Arquivo (.xlsx ou .csv)', arquivo)),
+    h('div', { class: 'linha' }, campo('Para onde vão esses leads?', destino, 'CLT do Vende Aí (simulação BMG aprovada) vai direto para o supervisor distribuir aos consultores.'))), saida, listaLotes);
 }
 
 // ---------- EQUIPE ----------

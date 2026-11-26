@@ -3,7 +3,7 @@
 
 export const PAPEIS = {
   admin: 'Administrador',
-  diretor: 'Gerente Geral',
+  diretor: 'Coordenador',
   supervisor: 'Supervisor',
   consultor: 'Consultor',
 };
@@ -385,6 +385,23 @@ export function podeEditarLead(ator, lead) {
 }
 
 // ---------- distribuição ----------
+// Lead que vem do Vende Aí com simulação BMG aprovada (CLT) não passa pelo Coordenador:
+// cai direto para o supervisor da loja distribuir. Aqui só decide o padrão da tela de importação.
+export function envioDiretoPadrao(nomeProduto, origem) {
+  const prod = semAcento(String(nomeProduto || '')).trim().toLowerCase();
+  const org = semAcento(String(origem || '')).toLowerCase();
+  return prod === 'clt' && /vende\s*ai/.test(org);
+}
+
+// Para onde cada lead importado vai. destino: '' = fica com o Coordenador; '*' = dividido igual
+// entre as lojas (direto para os supervisores); id de loja = todos para essa loja.
+export function destinoDosLeads(total, destino, lojaIds) {
+  if (!destino) return Array(total).fill(null);
+  if (destino !== '*') return Array(total).fill(destino);
+  const quant = dividirIgual(total, lojaIds.length);
+  return quant.flatMap((q, i) => Array(q).fill(lojaIds[i]));
+}
+
 export function dividirIgual(total, partes) {
   if (partes <= 0) return [];
   const base = Math.floor(total / partes);
@@ -463,7 +480,7 @@ function somar(t, lead) {
 const comConv = (t) => ({ ...t, conv: conversao(t.vendas, t.leads) });
 const porConv = (a, b) => (b.conv ?? -1) - (a.conv ?? -1) || b.leads - a.leads;
 
-// Base do relatório = leads que a diretoria distribuiu (indicações ficam de fora
+// Base do relatório = leads que o Coordenador distribuiu (indicações ficam de fora
 // da conversão para não inflar o resultado; aparecem numa coluna à parte).
 export function montarRelatorio(leads, { produtoId = '', loteId = '' } = {}) {
   const passa = (l) => (!produtoId || l.produtoId === produtoId) && (!loteId || l.loteId === loteId);
@@ -549,7 +566,7 @@ export function plural(n, singular, pluralTexto) { return `${n} ${n === 1 ? sing
 
 // Para cada loja, quantos leads já chegaram mas ainda não foram passados a um consultor,
 // e há quantos dias o mais antigo está esperando. Mais atrasadas primeiro.
-// "Desde" = quando o Gerente Geral enviou o lead à loja; se faltar, a data de criação.
+// "Desde" = quando o Coordenador enviou o lead à loja; se faltar, a data de criação.
 export function pendenciasDistribuicao(leads, { agora = Date.now() } = {}) {
   const porLoja = new Map();
   for (const l of leads) {
@@ -572,7 +589,7 @@ export function textoPendencia(qtd, dias) {
   return `${leads}, ${qtd === 1 ? 'parado' : 'parados'} há ${plural(dias, 'dia', 'dias')}`;
 }
 
-// ---------- leads que o Gerente Geral ainda não enviou às lojas (visão do Admin) ----------
+// ---------- leads que o Coordenador ainda não enviou às lojas (visão do Admin) ----------
 // Agrupa por lote os leads sem loja. "Desde" = quando o lote foi importado (criadoEm do lead mais antigo).
 export function pendenciasGerente(leads, { agora = Date.now() } = {}) {
   const porLote = new Map();
@@ -604,7 +621,7 @@ export const TIPOS_DATA = [
 export const diaLocal = (ms) => new Date(ms).toLocaleDateString('sv-SE'); // AAAA-MM-DD no fuso do aparelho
 
 // Dia (AAAA-MM-DD) do lead para o tipo escolhido. "Chegada" é quando o lead chegou para quem está olhando:
-// consultor = passado a ele; supervisor = enviado à loja; admin e gerente geral = importado.
+// consultor = passado a ele; supervisor = enviado à loja; admin e coordenador = importado.
 export function diaDoLead(l, tipo, papel = '') {
   const doTempo = (v) => { const ms = msDe(v); return ms === null ? null : diaLocal(ms); };
   const doTexto = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
