@@ -29,10 +29,11 @@ const estado = {
   produtos: [], lojas: [], usuarios: [], lotes: [],
   leadsMap: new Map(), leadsCache: null, leadsPronto: false,
   aba: 'leads',
-  f: { status: '', produto: '', consultor: '', loja: '', busca: '', dataTipo: 'chegada', de: '', ate: '', limite: LINHAS_POR_PAGINA },
+  f: { ordem: '', status: '', produto: '', consultor: '', loja: '', busca: '', dataTipo: 'chegada', de: '', ate: '', limite: LINHAS_POR_PAGINA },
   dist: { modo: 'lojas', loja: '', lote: '', plano: {} },
   rel: { produto: '', lote: '' },
   rank: { produto: '', periodo: 'mes', modo: 'lojas' },
+  painel: { mes: '', status: '', limite: 25 }, abriuPainel: false,
   cobranca: null, cobrancas: new Map(), nExpirados: 0,
   roteiros: [], rot: { id: null, pagina: 1, busca: '', paginas: null, chave: '', carregando: false, erro: false },
   desinscrever: [], modais: 0, renderPendente: false, timerInatividade: null,
@@ -373,7 +374,7 @@ async function sair(msg = '') {
 function encerrarDados() {
   clearInterval(estado.timerLembretes); estado.timerLembretes = null;
   document.querySelectorAll('#avisos .lembrete, #avisos .toast').forEach((e) => e.remove());
-  estado.cobranca = null; estado.cobrancas = new Map();
+  estado.cobranca = null; estado.cobrancas = new Map(); estado.abriuPainel = false;
   estado.desinscrever.forEach((f) => f());
   estado.desinscrever = [];
   estado.leadsMap = new Map();
@@ -680,13 +681,13 @@ document.addEventListener('focusout', () => { if (estado.renderPendente) setTime
 
 // ---------- esqueleto da tela ----------
 const ABAS = {
-  leads: 'Leads', distribuir: 'Distribuir', relatorio: 'Relatório', ranking: 'Ranking', roteiro: 'Roteiro', importar: 'Importar', equipe: 'Equipe', cadastros: 'Cadastros',
+  painel: 'Meu painel', leads: 'Leads', distribuir: 'Distribuir', relatorio: 'Relatório', ranking: 'Ranking', roteiro: 'Roteiro', importar: 'Importar', equipe: 'Equipe', cadastros: 'Cadastros',
 };
 function abasDoPerfil() {
   if (ehAdmin()) return ['leads', 'distribuir', 'relatorio', 'ranking', 'roteiro', 'importar', 'equipe', 'cadastros'];
   if (ehDiretor()) return ['distribuir', 'relatorio', 'ranking', 'leads', 'roteiro', 'equipe'];
   if (ehSupervisor()) return ['leads', 'distribuir', 'ranking', 'relatorio', 'roteiro', 'equipe'];
-  return ['leads', 'roteiro'];
+  return ['painel', 'leads', 'roteiro'];
 }
 
 function textoQuem() {
@@ -697,6 +698,7 @@ function textoQuem() {
 function telaApp() {
   limpar(raiz);
   const abas = abasDoPerfil();
+  if (ehConsultor() && !estado.abriuPainel) { estado.abriuPainel = true; estado.aba = 'painel'; }
   if (!abas.includes(estado.aba)) estado.aba = abas[0];
   raiz.append(h('div', { class: 'topo' }, h('img', { class: 'topo-rc', src: 'img/logo-rc.png', alt: 'Rede Confia' }), h('img', { class: 'topo-help', src: 'logo.png', alt: 'Help – Loja de Crédito' }),
     h('div', { class: 'quem' },
@@ -721,11 +723,107 @@ function renderConteudo() {
   const quem = document.getElementById('quem-cargo');
   if (quem) quem.textContent = textoQuem();
   limpar(c);
-  const views = { leads: viewLeads, distribuir: viewDistribuir, relatorio: viewRelatorio, ranking: viewRanking, roteiro: viewRoteiro, importar: viewImportar, equipe: viewEquipe, cadastros: viewCadastros };
+  const views = { painel: viewPainel, leads: viewLeads, distribuir: viewDistribuir, relatorio: viewRelatorio, ranking: viewRanking, roteiro: viewRoteiro, importar: viewImportar, equipe: viewEquipe, cadastros: viewCadastros };
   c.append(views[estado.aba]());
   window.scrollTo(0, y);
   atualizarFaixa();
   atualizarCobranca();
+}
+
+// ---------- MEU PAINEL (cada vendedor vê só os próprios números) ----------
+const mesDe = (iso) => String(iso || '').slice(0, 7);
+function mesAnterior(mes) {
+  const [a, m] = mes.split('-').map(Number);
+  const d = new Date(a, m - 2, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+function nomeMes(mes) {
+  const [a, m] = mes.split('-').map(Number);
+  const t = new Date(a, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+const dinheiroBr = (n) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }).replace(/ /g, ' ');
+const diaLocalDe = (iso) => new Date(iso).toLocaleDateString('sv-SE');
+function ultimoMovimentoMs(l) {
+  const ult = (l.hist || []).at(-1);
+  if (ult?.em) return Date.parse(ult.em) || 0;
+  return l.atualizadoEm?.toMillis?.() ?? l.enviadoEm?.toMillis?.() ?? 0;
+}
+
+function viewPainel() {
+  if (!estado.leadsPronto) return h('div', {}, carregandoLogo('Carregando seus leads…'));
+  const p = estado.painel;
+  const meus = leadsLista().filter((l) => l.consultorId === estado.me.id);
+  const mes = hoje().slice(0, 7);
+  const ant = mesAnterior(mes);
+  if (!p.mes) p.mes = mes;
+
+  const vendas = meus.filter((l) => l.status === 'venda');
+  const vendasDe = (m) => vendas.filter((l) => mesDe(l.vendaEm) === m);
+  const valorDe = (lista) => lista.reduce((s, l) => s + (Number(l.valorVenda) || 0), 0);
+  const trabalhadosEm = (m) => meus.filter((l) => (l.hist || []).some((e) => e.em && mesDe(diaLocalDe(e.em)) === m)).length;
+  const vMes = vendasDe(mes); const vAnt = vendasDe(ant);
+  const tMes = trabalhadosEm(mes); const tAnt = trabalhadosEm(ant);
+  const paraTrabalhar = meus.filter((l) => ['novo', 'semcontato'].includes(l.status)).length;
+  const comValor = valorDe(vMes) > 0 || valorDe(vAnt) > 0;
+
+  const card = (rotulo, valor, sub) => h('div', { class: 'card' }, h('small', { text: rotulo }), h('strong', { text: valor }), sub ? h('span', { class: 'sub', text: sub }) : null);
+  const cards = h('div', { class: 'cards' },
+    card(`Vendas em ${nomeMes(mes)}`, String(vMes.length), `Mês passado: ${vAnt.length}`),
+    comValor ? card('Valor vendido no mês', dinheiroBr(valorDe(vMes)), `Mês passado: ${dinheiroBr(valorDe(vAnt))}`) : null,
+    card('Leads trabalhados no mês', String(tMes), `Mês passado: ${tAnt}`),
+    card('Conversão do mês', L.formatarPct(L.conversao(vMes.length, tMes)), `Mês passado: ${L.formatarPct(L.conversao(vAnt.length, tAnt))}`),
+    card('Para trabalhar', String(paraTrabalhar), 'novos e que não atenderam'));
+
+  // ---- hoje ----
+  const hojeIso = hoje();
+  const retornos = meus.filter((l) => l.status === 'retornar' && l.retornarEm && l.retornarEm <= hojeIso).sort((a, b) => retornoMs(a) - retornoMs(b));
+  const hojeBloco = h('div', { class: 'cartao' }, h('h2', { text: 'Hoje' }),
+    retornos.length
+      ? h('ul', { class: 'lista-hoje' }, retornos.map((l) => h('li', {},
+        h('span', { class: 'tag alerta', text: l.retornarEm < hojeIso ? `atrasado · ${dataBr(l.retornarEm)} ${l.retornarHora || ''}` : retornoMs(l) <= Date.now() ? `chegou a hora · ${l.retornarHora || ''}` : `hoje às ${l.retornarHora || '—'}` }),
+        h('b', { text: L.tituloNome(l.nome) }), h('span', { class: 'tag prod', text: nomeProduto(l.produtoId) }),
+        h('button', { class: 'btn sec peq', onclick: () => abrirFicha(l.id), text: 'Abrir' }))))
+      : h('p', { class: 'dica', text: 'Nenhum retorno marcado para hoje.' }),
+    h('div', { style: 'margin-top:12px' }, botaoProximo(), paraTrabalhar ? h('span', { class: 'dica', text: `  ${paraTrabalhar} cliente(s) esperando contato` }) : null));
+
+  // ---- histórico de vendas ----
+  const meses = [...new Set(vendas.map((l) => mesDe(l.vendaEm)).filter(Boolean))].sort().reverse();
+  if (!meses.includes(mes)) meses.unshift(mes);
+  const vendasLista = vendas.filter((l) => !p.mes || p.mes === '*' || mesDe(l.vendaEm) === p.mes).sort((a, b) => (a.vendaEm < b.vendaEm ? 1 : -1));
+  const totalValor = valorDe(vendasLista);
+  const vendasBloco = h('div', { class: 'cartao' }, h('h2', { text: 'Minhas vendas' }),
+    h('div', { class: 'linha' }, h('div', {}, h('label', { text: 'Mês' }), h('select', { onchange: (e) => { p.mes = e.target.value; renderConteudo(); } },
+      h('option', { value: '*', text: 'Todos os meses', selected: p.mes === '*' }), meses.map((m) => h('option', { value: m, text: nomeMes(m), selected: p.mes === m }))))),
+    vendasLista.length
+      ? h('div', { class: 'tabela-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', { text: 'Data' }), h('th', { text: 'Cliente' }), h('th', { text: 'Produto' }), h('th', { class: 'num', text: 'Valor' }))),
+        h('tbody', {}, vendasLista.map((l) => h('tr', { class: 'clic', tabindex: '0', onclick: () => abrirFicha(l.id), onkeydown: (e) => { if (e.key === 'Enter') abrirFicha(l.id); } },
+          h('td', { text: dataBr(l.vendaEm) || '—' }), h('td', { text: L.tituloNome(l.nome) }), h('td', {}, h('span', { class: 'tag prod', text: nomeProduto(l.produtoId) })),
+          h('td', { class: 'num', text: l.valorVenda != null ? dinheiroBr(Number(l.valorVenda)) : '—' })))),
+        h('tfoot', {}, h('tr', {}, h('td', { colspan: '3', text: `${vendasLista.length} venda(s)` }), h('td', { class: 'num', text: totalValor ? dinheiroBr(totalValor) : '' })))))
+      : h('p', { class: 'vazio', text: 'Nenhuma venda nesse período.' }));
+
+  // ---- histórico de leads ----
+  const todos = meus.filter((l) => !p.status || l.status === p.status).sort((a, b) => ultimoMovimentoMs(b) - ultimoMovimentoMs(a));
+  const mostrar = todos.slice(0, p.limite);
+  const leadsBloco = h('div', { class: 'cartao' }, h('h2', { text: 'Meus leads' }),
+    h('div', { class: 'linha' }, h('div', {}, h('label', { text: 'Situação' }), h('select', { onchange: (e) => { p.status = e.target.value; p.limite = 25; renderConteudo(); } },
+      h('option', { value: '', text: `Todas (${meus.length})` }), L.STATUS.map((s) => h('option', { value: s.id, text: `${s.nome} (${meus.filter((l) => l.status === s.id).length})`, selected: p.status === s.id }))))),
+    todos.length
+      ? h('div', { class: 'tabela-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', { text: 'Último movimento' }), h('th', { text: 'Cliente' }), h('th', { text: 'Produto' }), h('th', { text: 'Situação' }), h('th', { text: 'Observação' }))),
+        h('tbody', {}, mostrar.map((l) => {
+          const ms = ultimoMovimentoMs(l);
+          return h('tr', { class: 'clic', tabindex: '0', onclick: () => abrirFicha(l.id), onkeydown: (e) => { if (e.key === 'Enter') abrirFicha(l.id); } },
+            h('td', { text: ms ? new Date(ms).toLocaleDateString('pt-BR') : '—' }), h('td', { text: L.tituloNome(l.nome) }),
+            h('td', {}, h('span', { class: 'tag prod', text: nomeProduto(l.produtoId) })), h('td', {}, h('span', { class: `tag ${l.status}`, text: rotuloLead(l) })),
+            h('td', { class: 'obs-curta', text: l.obs || '' }));
+        }))))
+      : h('p', { class: 'vazio', text: 'Nenhum lead nessa situação.' }),
+    todos.length > mostrar.length ? h('p', {}, h('button', { class: 'btn sec', onclick: () => { p.limite += 25; renderConteudo(); }, text: `Mostrar mais (${todos.length - mostrar.length} restantes)` })) : null);
+
+  return h('div', {}, cards, hojeBloco, vendasBloco, leadsBloco);
 }
 
 // ---------- LEADS ----------
@@ -747,7 +845,8 @@ function leadsFiltrados(ignorarStatus = false) {
     if (busca) {
       const achouNome = L.semAcento(l.nome).toLowerCase().includes(busca);
       const achouCpf = buscaNum.length >= 3 && l.cpf.includes(buscaNum);
-      if (!achouNome && !achouCpf) return false;
+      const achouFone = buscaNum.length >= 4 && [l.telefone, L.soDigitos(l.extras?.['Telefone 2'])].some((t) => t && t.includes(buscaNum));
+      if (!achouNome && !achouCpf && !achouFone) return false;
     }
     return true;
   });
@@ -757,8 +856,11 @@ function viewLeads() {
   const f = estado.f;
   const base = leadsFiltrados(true);
   const contagem = L.contarStatus(base);
+  const emAberto = (l) => !['venda', 'perdido'].includes(l.status);
+  const porPrioridade = f.ordem === 'prioridade';
   const lista = base.filter((l) => !f.status || l.status === f.status)
-    .sort((a, b) => ordemStatus(a) - ordemStatus(b) || (a.loteId < b.loteId ? 1 : a.loteId > b.loteId ? -1 : 0) || (a.ord ?? 0) - (b.ord ?? 0));
+    .sort((a, b) => (porPrioridade ? (emAberto(b) - emAberto(a)) || (L.prioridadeLead(b) - L.prioridadeLead(a)) : 0)
+      || ordemStatus(a) - ordemStatus(b) || (a.loteId < b.loteId ? 1 : a.loteId > b.loteId ? -1 : 0) || (a.ord ?? 0) - (b.ord ?? 0));
   const distribuidos = base.filter((l) => !l.indicacao && l.lojaId);
   const vendasDist = distribuidos.filter((l) => l.status === 'venda').length;
 
@@ -772,11 +874,14 @@ function viewLeads() {
   const selProduto = h('select', { onchange: (e) => { f.produto = e.target.value; f.limite = LINHAS_POR_PAGINA; renderConteudo(); } },
     h('option', { value: '', text: 'Todos os produtos' }), estado.produtos.map((p) => h('option', { value: p.id, text: p.nome, selected: f.produto === p.id })));
   const filtros = [
-    h('div', {}, h('label', { text: 'Buscar por nome ou CPF' }), h('input', {
+    h('div', { class: 'busca-grande' }, h('label', { text: 'Buscar por nome, CPF ou telefone' }), h('input', {
       type: 'search', value: f.busca, placeholder: 'Digite…',
       oninput: (e) => { f.busca = e.target.value; f.limite = LINHAS_POR_PAGINA; clearTimeout(estado.tBusca); estado.tBusca = setTimeout(() => { renderConteudo(); const i = document.querySelector('#conteudo input[type=search]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 300); },
     })),
     h('div', {}, h('label', { text: 'Produto' }), selProduto),
+    h('div', {}, h('label', { text: 'Ordenar por' }), h('select', { onchange: (e) => { f.ordem = e.target.value; f.limite = LINHAS_POR_PAGINA; renderConteudo(); } },
+      h('option', { value: '', text: 'Situação (padrão)', selected: !f.ordem }),
+      h('option', { value: 'prioridade', text: 'Prioridade: quem tem mais chance de pagar', selected: f.ordem === 'prioridade' }))),
   ];
   if (verTudo()) {
     filtros.push(h('div', {}, h('label', { text: 'Loja' }), h('select', { onchange: (e) => { f.loja = e.target.value; f.consultor = ''; renderConteudo(); } },
@@ -809,11 +914,12 @@ function viewLeads() {
   const mostrar = lista.slice(0, f.limite);
   const mostrarLoja = verTudo();
   const mostrarConsultor = !ehConsultor();
+  const mostrarRapido = !verTudo();
 
   const tabela = lista.length ? h('div', { class: 'tabela-wrap' }, h('table', {},
     h('thead', {}, h('tr', {},
       h('th', { text: 'Nome' }), h('th', { text: 'CPF' }), h('th', { text: 'Produto' }), h('th', { text: 'Origem' }),
-      mostrarLoja ? h('th', { text: 'Loja' }) : null, mostrarConsultor ? h('th', { text: 'Consultor' }) : null, comData ? h('th', { text: nomeData }) : null, h('th', { text: 'Situação' }))),
+      mostrarLoja ? h('th', { text: 'Loja' }) : null, mostrarConsultor ? h('th', { text: 'Consultor' }) : null, comData ? h('th', { text: nomeData }) : null, h('th', { text: 'Situação' }), mostrarRapido ? h('th', { text: 'Contato rápido' }) : null)),
     h('tbody', {}, mostrar.map((l) => h('tr', { class: 'clic', tabindex: '0', onclick: () => abrirFicha(l.id), onkeydown: (e) => { if (e.key === 'Enter') abrirFicha(l.id); } },
       h('td', {}, l.nome, duplicados.has(`${l.produtoId}_${l.cpf}`) ? [' ', h('span', { class: 'tag alerta', text: 'CPF repetido' })] : null),
       h('td', { text: L.mascararCpf(l.cpf) }),
@@ -822,15 +928,58 @@ function viewLeads() {
       mostrarLoja ? h('td', { text: l.lojaId ? nomeLoja(l.lojaId) : 'A distribuir' }) : null,
       mostrarConsultor ? h('td', { text: l.consultorId ? nomeUsuario(l.consultorId) : '—' }) : null,
       comData ? h('td', { text: dataBr(L.diaDoLead(l, f.dataTipo, estado.me.role)) }) : null,
-      h('td', {}, h('span', { class: `tag ${l.status}`, text: rotuloLead(l) })))))))
+      h('td', {}, h('span', { class: `tag ${l.status}`, text: rotuloLead(l) })),
+      mostrarRapido ? h('td', { class: 'rapido', onclick: (e) => e.stopPropagation() }, contatoRapido(l)) : null)))))
     : (estado.leadsPronto ? h('p', { class: 'vazio', text: 'Nenhum lead por aqui.' }) : carregandoLogo('Carregando leads…'));
 
-  return h('div', {}, cards,
+  return h('div', {}, (ehConsultor() || ehSupervisor()) ? h('div', { style: 'margin-bottom:12px' }, botaoProximo()) : null, cards,
     h('div', { class: 'cartao' }, h('div', { class: 'linha' }, filtros), h('div', { class: 'linha', style: 'margin-top:12px' }, dataFiltros),
       ehAdmin() ? h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn sec peq', onclick: () => exportarLeads(lista), text: `Exportar ${lista.length} leads (CSV)` })) : null),
     h('div', { class: 'cartao' }, tabela,
       lista.length > mostrar.length ? h('p', {}, h('button', { class: 'btn sec', onclick: () => { f.limite += LINHAS_POR_PAGINA; renderConteudo(); }, text: `Mostrar mais (${lista.length - mostrar.length} restantes)` })) : null));
 }
+
+// WhatsApp (com a mensagem pronta do produto) e "Não atendeu" em um toque, sem abrir a ficha.
+function contatoRapido(l) {
+  const itens = [];
+  if (l.telefone && L.podeEditarLead(estado.me, l)) {
+    itens.push(h('a', { class: 'btn zap peq', href: `https://wa.me/55${l.telefone}?text=${encodeURIComponent(mensagemWhats(l))}`, target: '_blank', rel: 'noopener noreferrer', text: 'WhatsApp' }));
+  }
+  if (l.status === 'novo' && L.podeEditarLead(estado.me, l)) {
+    const b = h('button', { type: 'button', class: 'btn sec peq', text: 'Não atendeu' });
+    b.addEventListener('click', () => marcarNaoAtendeu(l, b));
+    itens.push(b);
+  }
+  return h('div', { class: 'rapido-acoes' }, itens);
+}
+
+async function marcarNaoAtendeu(l, botao) {
+  botao.disabled = true;
+  const entrada = { em: new Date().toISOString(), por: estado.me.nome, st: 'semcontato' };
+  try {
+    await updateDoc(doc(db, 'leads', l.id), { status: 'semcontato', retornarEm: '', retornarHora: '', atualizadoEm: serverTimestamp(), hist: [...(l.hist || []), entrada].slice(-30) });
+    aviso(`${L.tituloNome(l.nome).split(' ')[0]}: marcado como "Não atendeu".`);
+  } catch (e) {
+    console.error('rapido', e?.code || e);
+    aviso('Não consegui salvar. Tente de novo.', 'erro');
+    botao.disabled = false;
+  }
+}
+
+// Fila de atendimento: primeiro os retornos que já chegaram, depois os novos (mais promissores antes) e, por último,
+// quem não atendeu há mais de 2 horas.
+function proximoCliente(excluirId) {
+  const agora = Date.now();
+  const editaveis = leadsLista().filter((l) => l.id !== excluirId && L.podeEditarLead(estado.me, l) && !['venda', 'perdido'].includes(l.status));
+  const vencido = editaveis.filter((l) => retornoMs(l) !== null && retornoMs(l) <= agora).sort((a, b) => retornoMs(a) - retornoMs(b))[0];
+  const novos = editaveis.filter((l) => l.status === 'novo');
+  const repetir = editaveis.filter((l) => l.status === 'semcontato' && agora - (l.atualizadoEm?.toMillis?.() ?? 0) > 2 * 3600000);
+  const ordenar = (lista) => lista.sort((a, b) => L.prioridadeLead(b) - L.prioridadeLead(a) || (a.ord ?? 0) - (b.ord ?? 0));
+  const prox = vencido || ordenar(novos)[0] || ordenar(repetir)[0];
+  if (!prox) { aviso('Não há mais clientes na fila por agora. 🎉'); return; }
+  abrirFicha(prox.id, { fila: true });
+}
+const botaoProximo = () => h('button', { class: 'btn', onclick: () => proximoCliente(), text: 'Próximo cliente ▶' });
 
 function chavesDuplicadas() {
   const vistos = new Map();
@@ -845,36 +994,109 @@ function exportarLeads(lista) {
 }
 
 // ---------- FICHA DO LEAD ----------
-function abrirFicha(leadId) {
+function copiar(texto, o_que) {
+  const ok = () => aviso(`${o_que} copiado.`);
+  const falhou = () => aviso('Não consegui copiar. Selecione e copie na mão.', 'erro');
+  if (navigator.clipboard?.writeText) { navigator.clipboard.writeText(texto).then(ok, falhou); return; }
+  const t = h('textarea', { style: 'position:fixed;opacity:0' }); t.value = texto;
+  document.body.append(t); t.select();
+  try { document.execCommand('copy') ? ok() : falhou(); } catch { falhou(); }
+  t.remove();
+}
+
+// Mensagem de WhatsApp do produto (o admin edita em Cadastros → Produtos), com o nome do cliente já preenchido.
+function mensagemWhats(lead) {
+  const prod = estado.produtos.find((p) => p.id === lead.produtoId);
+  const nome = L.tituloNome(lead.nome).split(' ')[0];
+  return L.montarMensagem(prod?.mensagem || '', {
+    nome, vendedor: (estado.me?.nome || '').split(' ')[0], loja: nomeLoja(estado.me?.lojaId || lead.lojaId), produto: nomeProduto(lead.produtoId),
+  });
+}
+
+function blocoTelefone(lead, tel, { rotulo, procon, whats }) {
+  const etiquetas = [];
+  if (whats === 'Sim') etiquetas.push(h('span', { class: 'tag ok', text: 'Tem WhatsApp' }));
+  if (whats === 'Não') etiquetas.push(h('span', { class: 'tag', text: 'Sem WhatsApp' }));
+  if (procon === 'Sim') etiquetas.push(h('span', { class: 'tag alerta', text: '⚠ Telefone no Procon' }));
+  const bonito = L.formatarTelefone(tel);
+  return h('div', { class: 'fone' },
+    h('div', { class: 'fone-num' }, h('small', { text: rotulo }), h('strong', { text: bonito })),
+    h('div', { class: 'fone-acoes' },
+      h('a', { class: `btn zap${whats === 'Não' ? ' apagado' : ''}`, href: `https://wa.me/55${tel}?text=${encodeURIComponent(mensagemWhats(lead))}`, target: '_blank', rel: 'noopener noreferrer', text: 'WhatsApp' }),
+      h('a', { class: 'btn sec', href: `tel:+55${tel}`, text: 'Ligar' }),
+      h('button', { type: 'button', class: 'btn sec', onclick: () => copiar(bonito, 'Telefone'), text: 'Copiar' })),
+    etiquetas.length ? h('div', { class: 'fone-tags' }, etiquetas) : null);
+}
+
+// Lado esquerdo da ficha: quem é o cliente, como falar com ele e tudo o que veio na planilha.
+function fichaDados(lead) {
+  const mascarar = ehDiretor();
+  const ex = lead.extras || {};
+  const nome = L.tituloNome(lead.nome);
+  const iniciais = nome.split(' ').filter((x) => x.length > 2).slice(0, 2).map((x) => x[0]).join('').toUpperCase() || nome.slice(0, 1).toUpperCase();
+  const cpfTxt = mascarar ? L.mascararCpf(lead.cpf) : L.formatarCpf(lead.cpf);
+  const meta = [['Origem', lead.origem || '—']];
+  if (lead.indicacao) meta.push(['Indicado por', lead.indicadoPor || '—']);
+  if (verTudo()) meta.push(['Loja', lead.lojaId ? nomeLoja(lead.lojaId) : 'A distribuir']);
+  if (!ehConsultor()) meta.push(['Consultor', lead.consultorId ? nomeUsuario(lead.consultorId) : '—']);
+
+  const cab = h('div', { class: 'ficha-cab' },
+    h('div', { class: 'ficha-avatar', 'aria-hidden': 'true', text: iniciais }),
+    h('div', { class: 'ficha-id' },
+      h('h3', { text: nome }),
+      h('div', { class: 'ficha-sub' }, `CPF ${cpfTxt}`, ex.Idade ? ` · ${ex.Idade} anos` : '',
+        mascarar ? null : h('button', { type: 'button', class: 'btn-link', onclick: () => copiar(lead.cpf, 'CPF'), text: 'copiar CPF' })),
+      h('div', { class: 'ficha-tags' }, h('span', { class: 'tag prod', text: nomeProduto(lead.produtoId) }), h('span', { class: `tag ${lead.status}`, text: rotuloLead(lead) }))));
+
+  const tel = lead.telefone;
+  const contato = h('section', { class: 'ficha-contato' });
+  if (!tel) contato.append(h('p', { class: 'dica', text: 'Este lead não tem telefone que dê para discar.' }));
+  else if (mascarar) contato.append(h('p', {}, `(${tel.slice(0, 2)}) *****-${tel.slice(-4)}`));
+  else contato.append(blocoTelefone(lead, tel, { rotulo: 'Telefone', procon: ex['Procon (telefone 1)'], whats: ex['WhatsApp (telefone 1)'] }));
+
+  const raiz = h('div', {}, cab, contato,
+    h('p', { class: 'ficha-meta' }, meta.map(([k, v], i) => [i ? ' · ' : '', h('b', { text: `${k}: ` }), v])));
+
+  const escondeDoCoordenador = ['Contato', 'Endereço', 'Vínculo'];
+  for (const g of L.agruparExtras(ex)) {
+    if (mascarar && escondeDoCoordenador.includes(g.titulo)) continue;
+    const linhas = [];
+    for (const [k, v] of g.itens) {
+      if (mascarar && k === 'Nome da mãe') continue;
+      if (k === 'Telefone 2' && !mascarar) {
+        const t2 = L.normalizarTelefone(v);
+        if (t2) { linhas.push(h('div', { class: 'ficha-fone2' }, blocoTelefone(lead, t2, { rotulo: 'Telefone 2', procon: ex['Procon (telefone 2)'] }))); continue; }
+      }
+      linhas.push([h('dt', { text: k }), h('dd', { text: v })]);
+    }
+    if (!linhas.length) continue;
+    const fones = linhas.filter((x) => x instanceof Node);
+    const resto = linhas.filter((x) => !(x instanceof Node));
+    raiz.append(h('section', { class: 'ficha-grupo' }, h('h4', { text: g.titulo }), fones, resto.length ? h('dl', { class: 'dados' }, resto) : null));
+  }
+  return raiz;
+}
+
+function abrirFicha(leadId, opcoes = {}) {
   const bruto = estado.leadsMap.get(leadId);
   if (!bruto) return;
   const lead = L.aplicarExpiracao([bruto], estado.produtos)[0];
   const podeEditar = L.podeEditarLead(estado.me, lead);
-  const mascarar = ehDiretor();
-  const dados = [['Produto', nomeProduto(lead.produtoId)], ['Origem', lead.origem || '—']];
-  if (lead.indicacao) dados.push(['Indicado por', lead.indicadoPor || '—']);
-  dados.push(['CPF', mascarar ? L.mascararCpf(lead.cpf) : L.formatarCpf(lead.cpf)]);
-  const tel = lead.telefone;
-  const celTel = !tel ? '—' : mascarar ? `(${tel.slice(0, 2)}) *****-${tel.slice(-4)}`
-    : h('span', {}, L.formatarTelefone(tel), ' · ',
-      h('a', { href: `https://wa.me/55${tel}`, target: '_blank', rel: 'noopener noreferrer', text: 'WhatsApp' }), ' · ',
-      h('a', { href: `tel:+55${tel}`, text: 'Ligar' }));
-  dados.push(['Telefone', celTel]);
-  if (verTudo()) dados.push(['Loja', lead.lojaId ? nomeLoja(lead.lojaId) : 'A distribuir']);
-  if (!ehConsultor()) dados.push(['Consultor', lead.consultorId ? nomeUsuario(lead.consultorId) : '—']);
-  for (const [k, v] of Object.entries(lead.extras || {})) dados.push([k, v]);
 
-  const corpo = h('div', {}, h('dl', { class: 'dados' }, dados.map(([k, v]) => [h('dt', { text: k }), h('dd', {}, v)])));
-  if (lead.expirado) corpo.append(h('p', { class: 'dica', text: `Expirou sozinho: ficou ${L.horasExpiracao(estado.produtos.find((p) => p.id === lead.produtoId))} horas sem contato. Para retomar, escolha outra situação e salve.` }));
+  const dadosFicha = fichaDados(lead);
+  const lateral = h('div', { class: 'ficha-atend' });
+  const corpo = h('div', { class: 'ficha' }, h('div', { class: 'ficha-dados' }, dadosFicha), lateral);
+  if (lead.expirado) lateral.append(h('p', { class: 'dica', text: `Expirou sozinho: ficou ${L.horasExpiracao(estado.produtos.find((p) => p.id === lead.produtoId))} horas sem contato. Para retomar, escolha uma nova situação abaixo.` }));
   const histLista = (lead.hist || []).slice(-6).reverse();
   let m;
 
   if (!podeEditar) {
-    if (lead.status) corpo.append(h('p', {}, 'Situação: ', h('span', { class: `tag ${lead.status}`, text: rotuloLead(lead) })));
-    if (lead.obs) corpo.append(h('p', { text: `Observação: ${lead.obs}` }));
-    if (lead.motivo) corpo.append(h('p', { text: `Motivo: ${lead.motivo}` }));
-    if (histLista.length) corpo.append(blocoHistorico(histLista));
-    m = abrirModal(lead.nome, corpo);
+    if (lead.status) lateral.append(h('p', {}, 'Situação: ', h('span', { class: `tag ${lead.status}`, text: rotuloLead(lead) })));
+    if (lead.obs) lateral.append(h('p', { text: `Observação: ${lead.obs}` }));
+    if (lead.motivo) lateral.append(h('p', { text: `Motivo: ${lead.motivo}` }));
+    if (lead.valorVenda != null) lateral.append(h('p', { text: `Valor da venda: ${L.formatarExtra(String(lead.valorVenda).replace('.', ','), 'dinheiro')}` }));
+    if (histLista.length) lateral.append(blocoHistorico(histLista));
+    m = abrirModal('Ficha do cliente', corpo, { largo: true });
     return;
   }
 
@@ -903,8 +1125,9 @@ function abrirFicha(leadId) {
       erro: h('small', { hidden: true }),
     };
   });
+  const valorVenda = h('input', { type: 'text', inputmode: 'decimal', maxlength: '14', placeholder: '0,00', value: lead.valorVenda != null ? String(lead.valorVenda).replace('.', ',') : '' });
   const blocoVenda = h('div', {},
-    campo('Data da venda', dataVenda),
+    h('div', { class: 'linha' }, campo('Data da venda', dataVenda), campo('Valor da venda em R$ (opcional)', valorVenda)),
     h('div', { class: 'indic' }, h('b', { text: `Quem mais esse cliente indica? Informe ${L.TOTAL_INDICACOES} pessoas (nome e CPF).` }),
       h('p', { class: 'dica', text: 'Elas viram novos leads para você trabalhar.' }),
       itensInd.map((it) => h('div', { class: 'item' }, it.nome, it.cpf, it.tel, it.erro))));
@@ -938,6 +1161,10 @@ function abrirFicha(leadId) {
     if (sel.status === 'venda') {
       if (!dataVenda.value) { erroGeral.textContent = 'Informe a data da venda.'; erroGeral.hidden = false; return; }
       upd.vendaEm = dataVenda.value;
+      const vv = L.lerValor(valorVenda.value);
+      if (!vv.ok) { erroGeral.textContent = 'Valor da venda inválido. Use números, como 1.500,00.'; erroGeral.hidden = false; return; }
+      // só envia o valor quando há o que gravar (evita falha se as regras novas do Firebase ainda não foram publicadas)
+      if (vv.valor !== null || lead.valorVenda != null) upd.valorVenda = vv.valor;
       const v = L.validarIndicacoes(itensInd.map((it) => ({ nome: it.nome.value, cpf: it.cpf.value, telefone: it.tel.value })), lead.cpf);
       if (!v.ok) {
         v.erros.forEach((e, i) => { if (e) { itensInd[i].erro.textContent = e; itensInd[i].erro.hidden = false; } });
@@ -975,6 +1202,7 @@ function abrirFicha(leadId) {
         }
       }
       m.fechar();
+      if (opcoes.fila) setTimeout(() => proximoCliente(lead.id), 300);
       if (sel.status === 'venda' && lead.status !== 'venda') celebrarVenda(); // só na virada para Vendido, não ao editar uma venda que já estava fechada
       if (!indicacoesNovas) aviso('Lead atualizado.');
       else if (!jaExistiam) aviso('Venda registrada. As 3 indicações viraram novos leads.');
@@ -990,16 +1218,17 @@ function abrirFicha(leadId) {
   // CLT: simulação no BMG (só aparece se o servidor-ponte estiver configurado em bmg-config.js)
   if (lead.produtoId === 'clt' && !ehDiretor()) {
     const bmg = blocoBmg({ h, api: bmgApi, lead: { id: leadId, telefone: lead.telefone }, pegarToken: () => auth.currentUser.getIdToken(), avisar: aviso });
-    if (bmg) corpo.append(bmg);
+    if (bmg) lateral.append(bmg);
   }
-  corpo.append(
+  lateral.append(
+    h('h4', { class: 'ficha-titulo', text: 'Atendimento' }),
     h('label', { text: 'Situação' }), h('div', { class: 'status-opcoes' }, botoesStatus), textoStatus,
     blocoRetorno, blocoMotivo, blocoVenda, campo('Observação', obs), erroGeral);
 
-  if (ehSupervisor() || ehAdmin()) corpo.append(blocoReatribuir(lead, () => m.fechar()));
-  if (histLista.length) corpo.append(blocoHistorico(histLista));
-  corpo.append(h('div', { class: 'acoes' }, h('button', { class: 'btn sec', onclick: () => m.fechar(), text: 'Cancelar' }), botaoSalvar));
-  m = abrirModal(lead.nome, corpo);
+  if (ehSupervisor() || ehAdmin()) lateral.append(blocoReatribuir(lead, () => m.fechar()));
+  if (histLista.length) lateral.append(blocoHistorico(histLista));
+  lateral.append(h('div', { class: 'acoes ficha-rodape' }, h('button', { class: 'btn sec', onclick: () => m.fechar(), text: 'Cancelar' }), botaoSalvar));
+  m = abrirModal('Ficha do cliente', corpo, { largo: true });
 }
 
 // ---------- comemoração de venda fechada: foguete, fogos e confete (não bloqueia a tela) ----------
@@ -1947,6 +2176,7 @@ function viewCadastros() {
     const nome = h('input', { type: 'text', maxlength: colecao === 'produtos' ? '40' : '60', value: item.nome });
     const horasAtuais = L.horasExpiracao(item);
     const horas = h('input', { type: 'number', min: '0', max: '720', step: '1', inputmode: 'numeric', value: String(horasAtuais) });
+    const mensagem = h('textarea', { maxlength: '500', rows: '4', placeholder: L.MENSAGEM_PADRAO, value: item.mensagem || '' });
     const erro = h('div', { class: 'erro', hidden: true, role: 'alert' });
     const salvar = h('button', { class: 'btn', text: 'Salvar' });
     let m;
@@ -1958,14 +2188,16 @@ function viewCadastros() {
       if (outros.some((o) => o.id !== item.id && L.slug(o.nome) === L.slug(n))) { erro.textContent = `Já existe ${rotulo === 'produto' ? 'um produto' : 'uma loja'} com esse nome.`; erro.hidden = false; return; }
       const h2 = Number(horas.value);
       if (colecao === 'produtos' && (horas.value === '' || !Number.isInteger(h2) || h2 < 0 || h2 > 720)) { erro.textContent = 'Informe as horas com um número de 0 a 720 (0 = não expira).'; erro.hidden = false; return; }
-      if (n === item.nome && (colecao !== 'produtos' || h2 === horasAtuais)) { m.fechar(); return; }
+      const msgNova = String(mensagem.value).trim().slice(0, 500);
+      if (n === item.nome && (colecao !== 'produtos' || (h2 === horasAtuais && msgNova === (item.mensagem || '')))) { m.fechar(); return; }
       salvar.disabled = true;
-      try { await updateDoc(doc(db, colecao, item.id), colecao === 'produtos' ? { nome: n, expiraHoras: h2 } : { nome: n }); m.fechar(); aviso(colecao === 'produtos' ? 'Produto atualizado.' : 'Nome atualizado.'); } catch (e) {
+      try { await updateDoc(doc(db, colecao, item.id), colecao === 'produtos' ? { nome: n, expiraHoras: h2, mensagem: msgNova } : { nome: n }); m.fechar(); aviso(colecao === 'produtos' ? 'Produto atualizado.' : 'Nome atualizado.'); } catch (e) {
         console.error('editar', e?.code || e); erro.textContent = 'Não consegui salvar. Tente de novo.'; erro.hidden = false; salvar.disabled = false;
       }
     });
     m = abrirModal(`Editar ${rotulo}`, h('div', {}, campo('Nome', nome, 'Só muda o nome que aparece na tela. Os leads e o histórico continuam ligados.'),
       colecao === 'produtos' ? campo('Expira sem contato (horas)', horas, 'Lead com consultor que ficar "Não contatado" por mais que isso vai para Perdido (Expirado). 0 = não expira.') : null,
+      colecao === 'produtos' ? campo('Mensagem pronta de WhatsApp', mensagem, 'É o texto que abre no WhatsApp quando o vendedor clica em WhatsApp na ficha. Use {nome}, {vendedor}, {loja} e {produto}. Vazio = mensagem padrão.') : null,
       erro, h('div', { class: 'acoes' }, salvar)));
   };
   const lista = (colecao, itens, rotulo) => h('ul', { style: 'list-style:none;padding:0;margin:12px 0 0' }, itens.map((i) => h('li', { style: 'display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--linha)' },

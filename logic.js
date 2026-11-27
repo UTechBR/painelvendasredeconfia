@@ -151,9 +151,20 @@ export function detectarColunas(cabecalho) {
   const cpf = achar(/^cpf$/, /\bcpf\b/, /cpf/);
   // "Nome Loja", "Nome da mãe" etc. não são o nome do cliente
   const nome = achar(/^(nome|nome completo|nome do cliente|nome cliente|cliente)$/, /^nome(?!.*(loja|mae|pai|empresa|entidade|usuario))/, /^(?!.*(cod|codigo|numero)).*cliente/);
-  const tel = achar(/^(telefone|celular|fone|fone ?1|whatsapp|telefone hot|telefone celular)$/, /(telefone|fone|celular|whats)/);
+  // telefone separado em DDD + número (ex.: DDDCEL1 + CEL1); o primeiro par que existir na planilha vale
+  let ddd = -1;
+  let tel = -1;
+  for (const [reDdd, reTel] of [[/^ddd ?cel ?1$/, /^cel ?1$/], [/^ddd ?cel$/, /^cel$/], [/^ddd ?1$/, /^fone ?1$/], [/^ddd$/, /^(fone|telefone|celular)$/]]) {
+    const a = n.findIndex((c) => reDdd.test(c));
+    const b = n.findIndex((c) => reTel.test(c));
+    if (a >= 0 && b >= 0) { ddd = a; tel = b; usados.add(a); usados.add(b); break; }
+  }
+  if (tel < 0) tel = achar(/^(telefone|celular|fone|fone ?1|whatsapp|telefone hot|telefone celular)$/, /(telefone|fone|celular|whats)/);
+  // segundo telefone (DDDCEL2 + CEL2), guardado na ficha como "Telefone 2"
+  const ddd2 = achar(/^ddd ?cel ?2$/);
+  const tel2 = achar(/^cel ?2$/);
   const extras = n.map((c, i) => i).filter((i) => !usados.has(i) && n[i] !== '');
-  return { nome, cpf, tel, extras };
+  return { nome, cpf, tel, ddd, tel2, ddd2, extras };
 }
 
 // ---------- layouts de cada produto ----------
@@ -203,6 +214,18 @@ export function formatarExtra(valor, formato) {
     const n = numeroBr(t);
     return n === null ? t : n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }).replace(/\u00a0/g, ' ');
   }
+  if (formato === 'simnao') {
+    const u = semAcento(t).toUpperCase();
+    return ['1', 'S', 'SIM', 'TRUE'].includes(u) ? 'Sim' : ['0', 'N', 'NAO', 'FALSE'].includes(u) ? 'Não' : t;
+  }
+  if (formato === 'sexo') return { M: 'Masculino', F: 'Feminino' }[t.toUpperCase()] || '';
+  if (formato === 'titulo') return tituloNome(t);
+  if (formato === 'frase') { const m = t.toLowerCase(); return m.charAt(0).toUpperCase() + m.slice(1); }
+  if (formato === 'minusc') return t.toLowerCase();
+  if (formato === 'horario') return { MANHA: 'Manhã', TARDE: 'Tarde', NOITE: 'Noite' }[semAcento(t).toUpperCase()] || t;
+  if (formato === 'faixa') return `R$ ${t.replace(/\s*at[eé]\s*/i, ' a ')}`;
+  if (formato === 'cep') { const d = soDigitos(t).padStart(8, '0'); return d.length === 8 ? `${d.slice(0, 5)}-${d.slice(5)}` : t; }
+  if (formato === 'cnpj') { const d = soDigitos(t).padStart(14, '0'); return d.length === 14 ? `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}` : t; }
   if (formato === 'data' || formato === 'datahora') {
     const n = Number(t);
     if (Number.isFinite(n) && n > 20000 && n < 80000) { // data do Excel (dias desde 1899-12-30)
@@ -231,6 +254,104 @@ function textoOferta(linha, cabNorm) {
   return `${produto}${partes.length ? ` (${partes.join(', ')})` : ''}`;
 }
 
+// ---------- layout "NV" (base de leads com DDDCEL1/CEL1, score, endereço...) ----------
+// [coluna normalizada, rótulo na ficha, formato]. Ficam de fora o que não ajuda no balcão
+// e é sensível (Bolsa Família, óbito, latitude/longitude, área de risco).
+const NV_CAMPOS = [
+  ['nome mae', 'Nome da mãe', 'titulo'], ['nasc', 'Nascimento', 'data'], ['idade', 'Idade'], ['sexo', 'Sexo', 'sexo'],
+  ['possivel profissao', 'Profissão provável', 'titulo'], ['fonte renda', 'Fonte de renda', 'titulo'], ['renda', 'Faixa de renda', 'faixa'],
+  ['classeeconomica', 'Classe econômica'], ['flag de veiculo', 'Possui veículo', 'simnao'], ['flag de imovel', 'Possui imóvel', 'simnao'],
+  ['besttimetocall', 'Melhor horário para ligar', 'horario'], ['proconcel1', 'Procon (telefone 1)', 'simnao'], ['flwhatsappcel1', 'WhatsApp (telefone 1)', 'simnao'],
+  ['proconcel2', 'Procon (telefone 2)', 'simnao'],
+  ['email1', 'E-mail', 'minusc'], ['email2', 'E-mail 2', 'minusc'], ['email3', 'E-mail 3', 'minusc'],
+  ['score faixa', 'Faixa de score', 'frase'], ['score', 'Score'], ['score digital', 'Score digital'], ['personadecredito', 'Perfil de crédito', 'frase'],
+  ['propensao pagamento', 'Propensão a pagar'], ['flag fgts', 'Possui FGTS', 'simnao'], ['valor presumido', 'Valor presumido (FGTS)', 'dinheiro'],
+  ['razao vinculo', 'Empresa (vínculo)', 'titulo'], ['cnpj vinculo', 'CNPJ do vínculo', 'cnpj'],
+];
+export const ehLayoutNv = (cabNorm) => cabNorm.includes('dddcel1') && cabNorm.includes('nome mae');
+
+function extrasLayoutNv(l, cabNorm) {
+  const v = (k) => l[cabNorm.indexOf(k)];
+  const extras = {};
+  for (const [chave, rotulo, formato] of NV_CAMPOS) {
+    if (cabNorm.indexOf(chave) < 0) continue;
+    let valor = formatarExtra(v(chave), formato);
+    if (!valor) continue;
+    if (/^Procon \(telefone 2\)$/.test(rotulo) && valor !== 'Sim') continue; // só avisa quando está no Procon
+    extras[rotulo] = valor;
+  }
+  const rua = [formatarExtra(v('tipo'), 'titulo'), formatarExtra(v('logradouro'), 'titulo')].filter(Boolean).join(' ');
+  const numero = limparTexto(v('numero'));
+  const compl = formatarExtra(v('complemento'), 'titulo');
+  const endereco = [rua && numero ? `${rua}, ${numero}` : rua || numero, compl].filter(Boolean).join(' - ');
+  if (endereco) extras['Endereço'] = endereco;
+  const bairro = formatarExtra(v('bairro'), 'titulo');
+  if (bairro) extras['Bairro'] = bairro;
+  const cidade = [formatarExtra(v('cidade'), 'titulo'), limparTexto(v('uf')).toUpperCase()].filter(Boolean).join(' - ');
+  if (cidade) extras['Cidade'] = cidade;
+  const cep = formatarExtra(v('cep'), 'cep');
+  if (cep) extras['CEP'] = cep;
+  return extras;
+}
+
+// Como a ficha agrupa os campos guardados em lead.extras (o que não estiver aqui vai para "Outras informações").
+export const GRUPOS_FICHA = [
+  { titulo: 'Contato', chaves: ['Telefone 2', 'Telefone (sem DDD)', 'Melhor horário para ligar', 'E-mail', 'E-mail 2', 'E-mail 3'] },
+  { titulo: 'Perfil', chaves: ['Nome da mãe', 'Nascimento', 'Data de nascimento', 'Sexo', 'Profissão provável', 'Fonte de renda', 'Faixa de renda', 'Classe econômica', 'Possui veículo', 'Possui imóvel'] },
+  { titulo: 'Endereço', chaves: ['Endereço', 'Bairro', 'Cidade', 'CEP'] },
+  { titulo: 'Crédito', chaves: ['Faixa de score', 'Score', 'Score digital', 'Perfil de crédito', 'Propensão a pagar', 'Possui FGTS', 'Valor presumido (FGTS)'] },
+  { titulo: 'Vínculo', chaves: ['Empresa (vínculo)', 'CNPJ do vínculo'] },
+];
+// Campos que a ficha mostra fora dos grupos (etiquetas ao lado do telefone, idade no cabeçalho), não como linha.
+export const CHAVES_SO_ETIQUETA = ['Procon (telefone 1)', 'WhatsApp (telefone 1)', 'Procon (telefone 2)', 'Idade'];
+
+export function agruparExtras(extras) {
+  const resto = { ...(extras || {}) };
+  CHAVES_SO_ETIQUETA.forEach((k) => { delete resto[k]; });
+  const grupos = [];
+  for (const g of GRUPOS_FICHA) {
+    const itens = g.chaves.filter((k) => resto[k] !== undefined && resto[k] !== '').map((k) => { const par = [k, resto[k]]; delete resto[k]; return par; });
+    if (itens.length) grupos.push({ titulo: g.titulo, itens });
+  }
+  const sobra = Object.entries(resto).filter(([, val]) => val !== '' && val != null);
+  if (sobra.length) grupos.push({ titulo: 'Outras informações', itens: sobra });
+  return grupos;
+}
+
+// Quem ligar primeiro: propensão a pagar (0 a 1000) + bônus para quem tem FGTS.
+export function prioridadeLead(lead) {
+  const e = lead?.extras || {};
+  const prop = Number(String(e['Propensão a pagar'] ?? '').replace(/\D/g, '')) || 0;
+  return prop + (e['Possui FGTS'] === 'Sim' ? 150 : 0);
+}
+
+// ---------- valor da venda e mensagem de WhatsApp ----------
+// Aceita "1.234,56", "1234,56", "1234.56" e "R$ 1.234,56". Vazio = sem valor (ok, é opcional).
+export function lerValor(texto) {
+  const t = limparTexto(texto).replace(/^R\$\s*/i, '');
+  if (!t) return { ok: true, valor: null };
+  const x = /,\d{1,2}$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  if (!/^\d+(\.\d{1,2})?$/.test(x)) return { ok: false, valor: null };
+  const n = Number(x);
+  return n >= 0 && n < 100000000 ? { ok: true, valor: n } : { ok: false, valor: null };
+}
+
+export const MENSAGEM_PADRAO = 'Olá, {nome}! Aqui é {vendedor}, da {loja}. Posso te ajudar com uma oferta de {produto}?';
+// Troca {nome}, {vendedor}, {loja} e {produto} no texto. Chave desconhecida fica como está.
+export function montarMensagem(modelo, dados) {
+  const base = limparTexto(modelo) ? String(modelo) : MENSAGEM_PADRAO;
+  return base.replace(/\{(\w+)\}/g, (m, k) => (dados[k] !== undefined && dados[k] !== '' ? dados[k] : m)).slice(0, 1000);
+}
+
+// Junta DDD + número quando a planilha traz os dois em colunas separadas.
+function numeroComDdd(linha, iTel, iDdd) {
+  if (iTel < 0) return '';
+  const numero = soDigitos(linha[iTel]);
+  if (iDdd < 0 || !numero || /^0+$/.test(numero)) return numero;
+  const ddd = soDigitos(linha[iDdd]).replace(/^0+/, '');
+  return ddd.length === 2 ? ddd + numero : numero;
+}
+
 export const DIAS_BLOQUEIO = 30;
 const MS_DIA = 86400000;
 
@@ -247,8 +368,9 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
   const perfil = PERFIS_PRODUTO[produtoId];
   const cabNorm = cab.map(normCab);
   // produto conhecido: guarda só as colunas úteis dele, com nome e formato amigáveis
-  const colunasPerfil = perfil ? perfil.map(([chave, rotulo, formato]) => ({ idx: cabNorm.indexOf(chave), rotulo, formato })).filter((c) => c.idx >= 0 && c.idx !== col.nome && c.idx !== col.cpf && c.idx !== col.tel) : [];
-  const extrasUsados = colunasPerfil.length ? colunasPerfil : col.extras.slice(0, MAX_EXTRAS).map((idx) => ({ idx, rotulo: limparTexto(cab[idx]).slice(0, 40), formato: null }));
+  const colunasPerfil = perfil ? perfil.map(([chave, rotulo, formato]) => ({ idx: cabNorm.indexOf(chave), rotulo, formato })).filter((c) => c.idx >= 0 && c.idx !== col.nome && c.idx !== col.cpf && c.idx !== col.tel && c.idx !== col.ddd) : [];
+  const layoutNv = !colunasPerfil.length && ehLayoutNv(cabNorm);
+  const extrasUsados = colunasPerfil.length ? colunasPerfil : layoutNv ? [] : col.extras.slice(0, MAX_EXTRAS).map((idx) => ({ idx, rotulo: limparTexto(cab[idx]).slice(0, 40), formato: null }));
   const leads = [];
   const ignorados = [];
   const vistos = new Set();
@@ -290,10 +412,15 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
       if (/^Telefone \d$/.test(rotulo) && /^0*$/.test(soDigitos(v))) continue; // "0" = sem telefone
       extras[rotulo] = v;
     }
+    if (layoutNv) Object.assign(extras, extrasLayoutNv(l, cabNorm));
     // telefone que não dá para discar (sem DDD, por exemplo) fica visível na ficha
-    const telBruto = col.tel >= 0 ? soDigitos(l[col.tel]) : '';
-    const telefone = col.tel >= 0 ? normalizarTelefone(l[col.tel]) : '';
+    const telBruto = numeroComDdd(l, col.tel, col.ddd);
+    const telefone = col.tel >= 0 ? normalizarTelefone(telBruto) : '';
     if (telBruto && !/^0+$/.test(telBruto) && !telefone) extras['Telefone (sem DDD)'] = telBruto;
+    if (col.tel2 >= 0) {
+      const t2 = normalizarTelefone(numeroComDdd(l, col.tel2, col.ddd2));
+      if (t2 && t2 !== telefone) extras['Telefone 2'] = formatarTelefone(t2);
+    }
     const lead = {
       id: idFinal, nome, cpf,
       telefone,
@@ -304,7 +431,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
     porId.set(id, lead);
     resumo.validas++;
   }
-  return { colunas: { nome: cab[col.nome], cpf: cab[col.cpf], tel: col.tel >= 0 ? cab[col.tel] : null, extras: extrasUsados.length }, leads, ignorados, resumo };
+  return { colunas: { nome: cab[col.nome], cpf: cab[col.cpf], tel: col.tel >= 0 ? (col.ddd >= 0 ? `${cab[col.ddd]} + ${cab[col.tel]}` : cab[col.tel]) : null, extras: layoutNv ? NV_CAMPOS.length : extrasUsados.length }, leads, ignorados, resumo };
 }
 
 // ---------- estrutura (planilha de funcionários) ----------
