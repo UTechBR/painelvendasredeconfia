@@ -845,7 +845,7 @@ function leadsFiltrados(ignorarStatus = false) {
     if (busca) {
       const achouNome = L.semAcento(l.nome).toLowerCase().includes(busca);
       const achouCpf = buscaNum.length >= 3 && l.cpf.includes(buscaNum);
-      const achouFone = buscaNum.length >= 4 && [l.telefone, L.soDigitos(l.extras?.['Telefone 2'])].some((t) => t && t.includes(buscaNum));
+      const achouFone = buscaNum.length >= 4 && [l.telefone, L.soDigitos(l.extras?.['Telefone 2']), L.soDigitos(l.extras?.['Telefone 3'])].some((t) => t && t.includes(buscaNum));
       if (!achouNome && !achouCpf && !achouFone) return false;
     }
     return true;
@@ -1054,7 +1054,10 @@ function fichaDados(lead) {
   else if (mascarar) contato.append(h('p', {}, `(${tel.slice(0, 2)}) *****-${tel.slice(-4)}`));
   else contato.append(blocoTelefone(lead, tel, { rotulo: 'Telefone', procon: ex['Procon (telefone 1)'], whats: ex['WhatsApp (telefone 1)'] }));
 
-  const raiz = h('div', {}, cab, contato,
+  const valorEmp = ex['Valor do empréstimo'];
+  const destaque = valorEmp ? h('section', { class: 'ficha-valor' }, h('small', { text: ex.Prazo ? `Valor do empréstimo · ${ex.Prazo}` : 'Valor do empréstimo' }), h('strong', { text: valorEmp })) : null;
+
+  const raiz = h('div', {}, cab, contato, destaque,
     h('p', { class: 'ficha-meta' }, meta.map(([k, v], i) => [i ? ' · ' : '', h('b', { text: `${k}: ` }), v])));
 
   const escondeDoCoordenador = ['Contato', 'Endereço', 'Vínculo'];
@@ -1063,9 +1066,9 @@ function fichaDados(lead) {
     const linhas = [];
     for (const [k, v] of g.itens) {
       if (mascarar && k === 'Nome da mãe') continue;
-      if (k === 'Telefone 2' && !mascarar) {
+      if (/^Telefone [23]$/.test(k) && !mascarar) {
         const t2 = L.normalizarTelefone(v);
-        if (t2) { linhas.push(h('div', { class: 'ficha-fone2' }, blocoTelefone(lead, t2, { rotulo: 'Telefone 2', procon: ex['Procon (telefone 2)'] }))); continue; }
+        if (t2) { linhas.push(h('div', { class: 'ficha-fone2' }, blocoTelefone(lead, t2, { rotulo: k, procon: k === 'Telefone 2' ? ex['Procon (telefone 2)'] : undefined }))); continue; }
       }
       linhas.push([h('dt', { text: k }), h('dd', { text: v })]);
     }
@@ -1823,6 +1826,7 @@ function viewImportar() {
   const produto = h('select', { required: true }, h('option', { value: '', text: 'Escolha…' }), produtosAtivos().map((p) => h('option', { value: p.id, text: p.nome })));
   const origem = h('input', { type: 'text', maxlength: '60', placeholder: 'Ex.: Base Saque Outubro, Campanha Instagram' });
   const arquivo = h('input', { type: 'file', accept: '.xlsx,.csv,.txt' });
+  const arquivoNv = h('input', { type: 'file', accept: '.xlsx,.csv,.txt' });
   const destino = h('select', {},
     h('option', { value: '', text: 'O Coordenador divide entre as lojas (padrão)' }),
     h('option', { value: '*', text: 'Direto para os supervisores, dividido igual entre as lojas' }),
@@ -1844,14 +1848,20 @@ function viewImportar() {
     const org = L.limparTexto(origem.value).slice(0, 60);
     if (!produto.value || org.length < 2 || !arq) { limpar(saida); preparado = null; ultimaAssinatura = ''; return; }
     // evita refazer a leitura (e apagar o botão) quando nada mudou, p.ex. ao sair de um campo
-    const assinatura = `${produto.value}|${org}|${arq.name}|${arq.size}|${arq.lastModified}`;
+    const arqNv = arquivoNv.files[0];
+    const assinatura = `${produto.value}|${org}|${arq.name}|${arq.size}|${arq.lastModified}|${arqNv ? `${arqNv.name}|${arqNv.size}|${arqNv.lastModified}` : ''}`;
     if (assinatura === ultimaAssinatura) return;
     ultimaAssinatura = assinatura;
     if (!estado.leadsPronto) { limpar(saida); saida.append(carregandoLogo('Aguarde: carregando os leads existentes…')); ultimaAssinatura = ''; return; }
     const novoConteudo = [];
     let novoPreparado = null;
     try {
-      const linhas = await lerArquivoTabela(arq);
+      let linhas = await lerArquivoTabela(arq);
+      let uniao = null;
+      if (arqNv) {
+        uniao = L.unirComRetornoNv(linhas, await lerArquivoTabela(arqNv));
+        linhas = uniao.linhas;
+      }
       if (assinatura !== ultimaAssinatura) return; // outra análise começou depois desta
       const existentes = new Set(leadsLista().map((l) => l.id));
       // quando cada CPF entrou por último, por produto (sem data confiável = conta como "agora")
@@ -1871,6 +1881,7 @@ function viewImportar() {
           h('h3', { text: `${rs.validas} leads prontos para importar` }),
           h('p', { class: 'dica', text: `Colunas usadas: nome = "${r.colunas.nome}", CPF = "${r.colunas.cpf}", telefone = ${r.colunas.tel ? `"${r.colunas.tel}"` : 'não encontrado'}; ${r.colunas.extras} coluna(s) extra(s) guardadas na ficha.` }),
           h('ul', {},
+            uniao ? h('li', { text: `${uniao.resumo.comRetorno} com retorno do Nova Vida, ${uniao.resumo.semRetorno} sem retorno (entram só com os dados do fornecedor)${uniao.resumo.soNoRetorno ? `; ${uniao.resumo.soNoRetorno} CPF(s) do Nova Vida não estão na planilha do fornecedor (ignorados)` : ''}` }) : null,
             rs.cpfInvalido ? h('li', { text: `${rs.cpfInvalido} com CPF inválido (ignorados)` }) : null,
             rs.semNome ? h('li', { text: `${rs.semNome} sem nome (ignorados)` }) : null,
             rs.duplicadasNoArquivo ? h('li', { text: `${rs.duplicadasNoArquivo} CPF repetido no arquivo (ignorados)` }) : null,
@@ -1881,7 +1892,8 @@ function viewImportar() {
           h('div', { style: 'display:flex;justify-content:flex-end;margin-top:12px' },
             h('button', { class: 'btn', disabled: !rs.validas, text: `Importar ${rs.validas} leads`, onclick: (e) => importar(e.target) }))));
     } catch (err) {
-      novoConteudo.push(h('div', { class: 'erro', role: 'alert', text: err.message || 'Não consegui ler o arquivo.' }));
+      const dica = /NOME e CPF/.test(err.message || '') ? ' Se a planilha tem só CPF, use primeiro o passo 1 (higienizar no Nova Vida).' : '';
+      novoConteudo.push(h('div', { class: 'erro', role: 'alert', text: (err.message || 'Não consegui ler o arquivo.') + dica }));
       ultimaAssinatura = '';
     }
     preparado = novoPreparado;
@@ -1951,11 +1963,49 @@ function viewImportar() {
         h('td', { class: 'num', text: String(contagemLote.get(lt.id) || 0) }),
         h('td', { class: 'num' }, h('button', { class: 'btn sec peq', text: 'Excluir', onclick: () => excluirLote(lt) })))))))) : null;
 
+  // Passo 1: lista só de CPFs -> CPFs novos para mandar ao Nova Vida (não paga duas vezes pelo mesmo CPF)
+  const arqCpfs = h('input', { type: 'file', accept: '.xlsx,.csv,.txt' });
+  const saidaCpfs = h('div', {});
+  async function analisarCpfs() {
+    limpar(saidaCpfs);
+    const arq = arqCpfs.files[0];
+    if (!arq) return;
+    if (!produto.value) { saidaCpfs.append(h('p', { class: 'dica', text: 'Escolha o produto no passo 2 para eu conferir quem já está na base.' })); return; }
+    if (!estado.leadsPronto) { saidaCpfs.append(carregandoLogo('Aguarde: carregando os leads existentes…')); return; }
+    try {
+      const linhas = await lerArquivoTabela(arq);
+      const existentes = new Set(leadsLista().map((l) => l.id));
+      const ultimaEntrada = new Map();
+      for (const l of leadsLista()) {
+        if (!l.produtoId || !l.cpf) continue;
+        const ms = typeof l.criadoEm?.toMillis === 'function' ? l.criadoEm.toMillis() : Date.now();
+        const k = L.idLead(l.produtoId, l.cpf);
+        if (!(ultimaEntrada.get(k) >= ms)) ultimaEntrada.set(k, ms);
+      }
+      const { cpfs, resumo: rs } = L.cpfsParaHigienizar(linhas, { produtoId: produto.value, existentes, ultimaEntrada });
+      saidaCpfs.append(
+        h('h3', { text: `${rs.validos} CPFs para higienizar` }),
+        h('ul', {},
+          rs.invalidos ? h('li', { text: `${rs.invalidos} CPF inválido (fora da lista)` }) : null,
+          rs.repetidos ? h('li', { text: `${rs.repetidos} CPF repetido (fora da lista)` }) : null,
+          rs.jaNaBase ? h('li', { text: `${rs.jaNaBase} já entraram nesse produto há menos de ${L.DIAS_BLOQUEIO} dias (fora da lista, não paga de novo)` }) : null),
+        h('button', { class: 'btn', disabled: !cpfs.length, text: `Baixar ${cpfs.length} CPFs para o Nova Vida`, onclick: () => baixarCsv(`cpfs-nova-vida-${hoje()}.csv`, ['CPF', ...cpfs]) }),
+        h('p', { class: 'dica', text: 'Rode essa lista no Nova Vida e suba o retorno no passo 2, junto com a planilha do fornecedor: o painel junta tudo pelo CPF.' }));
+    } catch (err) {
+      saidaCpfs.append(h('div', { class: 'erro', role: 'alert', text: err.message || 'Não consegui ler o arquivo.' }));
+    }
+  }
+  arqCpfs.addEventListener('change', analisarCpfs);
+  produto.addEventListener('change', analisarCpfs);
+
   estado.importarEmUso = false;
-  [produto, origem, arquivo, destino].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
-  return h('div', {}, h('div', { class: 'cartao' }, h('h2', { text: 'Importar leads' }),
+  [produto, origem, arquivo, arquivoNv, destino].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
+  return h('div', {}, h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
+    h('p', { class: 'dica', text: 'Suba a planilha do fornecedor (ou só os CPFs). Eu tiro os inválidos, os repetidos e quem já está na base, e te dou a lista de CPFs para o Nova Vida.' }),
+    campo('Planilha do fornecedor ou lista de CPFs (.xlsx ou .csv)', arqCpfs), saidaCpfs),
+  h('div', { class: 'cartao' }, h('h2', { text: 'Passo 2 · Importar leads' }),
     h('p', { class: 'dica', text: 'A planilha precisa ter as colunas NOME e CPF. Telefone é opcional; as outras colunas ficam guardadas na ficha do lead.' }),
-    h('div', { class: 'linha' }, campo('Produto', produto), campo('De onde vieram esses leads?', origem, 'Obrigatório. Aparece em cada lead.'), campo('Arquivo (.xlsx ou .csv)', arquivo)),
+    h('div', { class: 'linha' }, campo('Produto', produto), campo('De onde vieram esses leads?', origem, 'Obrigatório. Aparece em cada lead.'), campo('Planilha do fornecedor (.xlsx ou .csv)', arquivo), campo('Retorno do Nova Vida (opcional)', arquivoNv, 'Junto, os dados do Nova Vida entram na ficha e o valor do empréstimo continua o do fornecedor.')),
     h('div', { class: 'linha' }, campo('Para onde vão esses leads?', destino, 'CLT do Vende Aí (simulação BMG aprovada) vai direto para o supervisor distribuir aos consultores.'))), saida, listaLotes);
 }
 

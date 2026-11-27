@@ -265,7 +265,7 @@ const NV_CAMPOS = [
   ['proconcel2', 'Procon (telefone 2)', 'simnao'],
   ['email1', 'E-mail', 'minusc'], ['email2', 'E-mail 2', 'minusc'], ['email3', 'E-mail 3', 'minusc'],
   ['score faixa', 'Faixa de score', 'frase'], ['score', 'Score'], ['score digital', 'Score digital'], ['personadecredito', 'Perfil de crédito', 'frase'],
-  ['propensao pagamento', 'Propensão a pagar'], ['flag fgts', 'Possui FGTS', 'simnao'], ['valor presumido', 'Valor presumido (FGTS)', 'dinheiro'],
+  ['propensao pagamento', 'Propensão a pagar'], ['flag fgts', 'Possui FGTS', 'simnao'], ['valor presumido', 'Valor do empréstimo', 'dinheiro'],
   ['razao vinculo', 'Empresa (vínculo)', 'titulo'], ['cnpj vinculo', 'CNPJ do vínculo', 'cnpj'],
 ];
 export const ehLayoutNv = (cabNorm) => cabNorm.includes('dddcel1') && cabNorm.includes('nome mae');
@@ -294,16 +294,105 @@ function extrasLayoutNv(l, cabNorm) {
   return extras;
 }
 
+
+// ---------- layout "fornecedor" (planilha de leads com Valor liberado, Margem, Garantia, Telefone 1..3) ----------
+export const ehLayoutFornecedor = (cabNorm) => cabNorm.includes('valor liberado') && cabNorm.includes('margem disponivel') && cabNorm.includes('inscricao do empregador');
+
+function idadeDe(dataBr) {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(dataBr || '');
+  if (!m) return '';
+  const hoje = new Date();
+  let idade = hoje.getFullYear() - Number(m[3]);
+  if (hoje.getMonth() + 1 < Number(m[2]) || (hoje.getMonth() + 1 === Number(m[2]) && hoje.getDate() < Number(m[1]))) idade--;
+  return idade > 0 && idade < 120 ? String(idade) : '';
+}
+
+function enderecoForn(l, cabNorm, n) {
+  const v = (k) => { const i = cabNorm.indexOf(`${k} ${n}`); return i < 0 ? '' : l[i]; };
+  const rua = formatarExtra(v('logradouro'), 'titulo');
+  const numero = limparTexto(v('numero')).replace(/^0$/, '');
+  const compl = formatarExtra(v('complemento'), 'titulo');
+  const bairro = formatarExtra(v('bairro'), 'titulo');
+  const cidade = [formatarExtra(v('cidade'), 'titulo'), limparTexto(v('uf')).toUpperCase()].filter(Boolean).join(' - ');
+  const cep = formatarExtra(v('cep'), 'cep');
+  return { rua: [rua && numero ? `${rua}, ${numero}` : rua || numero, compl].filter(Boolean).join(' - '), bairro, cidade, cep };
+}
+
+function extrasLayoutFornecedor(l, cabNorm) {
+  const v = (k) => { const i = cabNorm.indexOf(k); return i < 0 ? '' : l[i]; };
+  const e = {};
+  const put = (rotulo, valor, formato) => { const x = formatarExtra(valor, formato); if (x) e[rotulo] = x; };
+  put('Valor do empréstimo', v('valor liberado'), 'dinheiro');
+  const par = limparTexto(v('parcelas'));
+  if (/^\d+$/.test(par)) e['Prazo'] = `${par} parcelas`;
+  put('Margem disponível', v('margem disponivel'), 'dinheiro');
+  put('Elegível', v('elegivel'), 'simnao');
+  put('Garantia', v('garantia'));
+  put('Alertas', v('alertas'), 'frase');
+  put('Válido até', v('validade da solicitacao'));
+  put('Matrícula', v('matricula'));
+  put('Data de admissão', v('data de admissao'), 'data');
+  put('Nascimento', v('data de nascimento'), 'data');
+  const idade = idadeDe(e['Nascimento']);
+  if (idade) e['Idade'] = idade;
+  const pep = limparTexto(v('pessoa exposta politicamente'));
+  if (pep) e['PEP'] = /nao exposta/i.test(semAcento(pep)) ? 'Não' : pep.slice(0, 80);
+  put('Empregador', v('empregador'), 'titulo');
+  const insc = soDigitos(v('inscricao do empregador'));
+  if (insc) e['CNPJ do empregador'] = insc.length === 8 ? `${insc.slice(0, 2)}.${insc.slice(2, 5)}.${insc.slice(5)} (raiz)` : formatarExtra(insc, 'cnpj');
+  const a1 = enderecoForn(l, cabNorm, 1);
+  if (a1.rua) e['Endereço'] = a1.rua;
+  if (a1.bairro) e['Bairro'] = a1.bairro;
+  if (a1.cidade) e['Cidade'] = a1.cidade;
+  if (a1.cep) e['CEP'] = a1.cep;
+  const a2 = enderecoForn(l, cabNorm, 2);
+  const outro = [a2.rua, a2.bairro, a2.cidade].filter(Boolean).join(' - ');
+  if (outro) e['Outro endereço'] = outro;
+  return e;
+}
+
+// Junta a planilha do fornecedor com o retorno do Nova Vida pelo CPF.
+// Sai uma tabela só: colunas do fornecedor + colunas do Nova Vida (quem não voltou fica com elas vazias).
+export function unirComRetornoNv(linhasForn, linhasNv) {
+  if (!linhasForn.length || !linhasNv.length) throw new Error('Uma das planilhas está vazia.');
+  const cf = detectarColunas(linhasForn[0]);
+  const cn = detectarColunas(linhasNv[0]);
+  if (cf.cpf < 0) throw new Error('Não achei a coluna CPF na planilha do fornecedor.');
+  if (cn.cpf < 0) throw new Error('Não achei a coluna CPF no retorno do Nova Vida.');
+  const porCpf = new Map();
+  for (const l of linhasNv.slice(1)) { const c = normalizarCpf(l[cn.cpf]); if (c) porCpf.set(c, l); }
+  const normNv = linhasNv[0].map(normCab);
+  const normF = linhasForn[0].map(normCab);
+  // do retorno entram todas as colunas, menos CPF e NOME (já existem no fornecedor)
+  const idxNv = normNv.map((c, i) => i).filter((i) => i !== cn.cpf && normNv[i] !== 'nome');
+  // coluna do fornecedor com o mesmo nome de uma do Nova Vida (ex.: UF vazia) cede o lugar
+  const nomesNv = new Set(idxNv.map((i) => normNv[i]));
+  const idxF = normF.map((c, i) => i).filter((i) => i === cf.cpf || !nomesNv.has(normF[i]));
+  const saida = [[...idxF.map((i) => linhasForn[0][i]), ...idxNv.map((i) => linhasNv[0][i])]];
+  const resumo = { comRetorno: 0, semRetorno: 0, soNoRetorno: 0 };
+  const usados = new Set();
+  for (const l of linhasForn.slice(1)) {
+    if (!l.some((x) => limparTexto(x))) continue;
+    const c = normalizarCpf(l[cf.cpf]);
+    const r = porCpf.get(c);
+    if (r) { usados.add(c); resumo.comRetorno++; } else resumo.semRetorno++;
+    saida.push([...idxF.map((i) => l[i] ?? ''), ...idxNv.map((i) => (r ? r[i] ?? '' : ''))]);
+  }
+  resumo.soNoRetorno = [...porCpf.keys()].filter((c) => !usados.has(c)).length;
+  return { linhas: saida, resumo };
+}
+
 // Como a ficha agrupa os campos guardados em lead.extras (o que não estiver aqui vai para "Outras informações").
 export const GRUPOS_FICHA = [
-  { titulo: 'Contato', chaves: ['Telefone 2', 'Telefone (sem DDD)', 'Melhor horário para ligar', 'E-mail', 'E-mail 2', 'E-mail 3'] },
+  { titulo: 'Oferta', chaves: ['Margem disponível', 'Elegível', 'Garantia', 'Alertas', 'Válido até'] },
+  { titulo: 'Contato', chaves: ['Telefone 2', 'Telefone 3', 'Telefone (sem DDD)', 'Melhor horário para ligar', 'E-mail', 'E-mail 2', 'E-mail 3'] },
   { titulo: 'Perfil', chaves: ['Nome da mãe', 'Nascimento', 'Data de nascimento', 'Sexo', 'Profissão provável', 'Fonte de renda', 'Faixa de renda', 'Classe econômica', 'Possui veículo', 'Possui imóvel'] },
-  { titulo: 'Endereço', chaves: ['Endereço', 'Bairro', 'Cidade', 'CEP'] },
-  { titulo: 'Crédito', chaves: ['Faixa de score', 'Score', 'Score digital', 'Perfil de crédito', 'Propensão a pagar', 'Possui FGTS', 'Valor presumido (FGTS)'] },
-  { titulo: 'Vínculo', chaves: ['Empresa (vínculo)', 'CNPJ do vínculo'] },
+  { titulo: 'Endereço', chaves: ['Endereço', 'Bairro', 'Cidade', 'CEP', 'Outro endereço'] },
+  { titulo: 'Crédito', chaves: ['Faixa de score', 'Score', 'Score digital', 'Perfil de crédito', 'Propensão a pagar', 'Possui FGTS', 'Valor do empréstimo'] },
+  { titulo: 'Vínculo', chaves: ['Empresa (vínculo)', 'CNPJ do vínculo', 'Empregador', 'CNPJ do empregador', 'Matrícula', 'Data de admissão', 'PEP'] },
 ];
 // Campos que a ficha mostra fora dos grupos (etiquetas ao lado do telefone, idade no cabeçalho), não como linha.
-export const CHAVES_SO_ETIQUETA = ['Procon (telefone 1)', 'WhatsApp (telefone 1)', 'Procon (telefone 2)', 'Idade'];
+export const CHAVES_SO_ETIQUETA = ['Procon (telefone 1)', 'WhatsApp (telefone 1)', 'Procon (telefone 2)', 'Idade', 'Valor do empréstimo', 'Prazo'];
 
 export function agruparExtras(extras) {
   const resto = { ...(extras || {}) };
@@ -369,8 +458,9 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
   const cabNorm = cab.map(normCab);
   // produto conhecido: guarda só as colunas úteis dele, com nome e formato amigáveis
   const colunasPerfil = perfil ? perfil.map(([chave, rotulo, formato]) => ({ idx: cabNorm.indexOf(chave), rotulo, formato })).filter((c) => c.idx >= 0 && c.idx !== col.nome && c.idx !== col.cpf && c.idx !== col.tel && c.idx !== col.ddd) : [];
-  const layoutNv = !colunasPerfil.length && ehLayoutNv(cabNorm);
-  const extrasUsados = colunasPerfil.length ? colunasPerfil : layoutNv ? [] : col.extras.slice(0, MAX_EXTRAS).map((idx) => ({ idx, rotulo: limparTexto(cab[idx]).slice(0, 40), formato: null }));
+  const layoutForn = ehLayoutFornecedor(cabNorm);
+  const layoutNv = (layoutForn || !colunasPerfil.length) && ehLayoutNv(cabNorm);
+  const extrasUsados = layoutForn ? [] : colunasPerfil.length ? colunasPerfil : layoutNv ? [] : col.extras.slice(0, MAX_EXTRAS).map((idx) => ({ idx, rotulo: limparTexto(cab[idx]).slice(0, 40), formato: null }));
   const leads = [];
   const ignorados = [];
   const vistos = new Set();
@@ -412,14 +502,31 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
       if (/^Telefone \d$/.test(rotulo) && /^0*$/.test(soDigitos(v))) continue; // "0" = sem telefone
       extras[rotulo] = v;
     }
-    if (layoutNv) Object.assign(extras, extrasLayoutNv(l, cabNorm));
-    // telefone que não dá para discar (sem DDD, por exemplo) fica visível na ficha
-    const telBruto = numeroComDdd(l, col.tel, col.ddd);
-    const telefone = col.tel >= 0 ? normalizarTelefone(telBruto) : '';
-    if (telBruto && !/^0+$/.test(telBruto) && !telefone) extras['Telefone (sem DDD)'] = telBruto;
-    if (col.tel2 >= 0) {
-      const t2 = normalizarTelefone(numeroComDdd(l, col.tel2, col.ddd2));
-      if (t2 && t2 !== telefone) extras['Telefone 2'] = formatarTelefone(t2);
+    if (layoutForn) {
+      // fornecedor + (se veio junto) Nova Vida; o valor do empréstimo é o do fornecedor
+      const f = extrasLayoutFornecedor(l, cabNorm);
+      Object.assign(extras, f, layoutNv ? extrasLayoutNv(l, cabNorm) : {});
+      if (f['Valor do empréstimo']) extras['Valor do empréstimo'] = f['Valor do empréstimo'];
+    } else if (layoutNv) Object.assign(extras, extrasLayoutNv(l, cabNorm));
+    let telefone = '';
+    if (layoutForn) {
+      // o do Nova Vida (higienizado) vem primeiro; depois os telefones do fornecedor, sem repetir
+      const brutos = [numeroComDdd(l, col.tel, col.ddd), col.tel2 >= 0 ? numeroComDdd(l, col.tel2, col.ddd2) : ''];
+      for (const k of ['telefone 1', 'telefone 2', 'telefone 3']) { const i = cabNorm.indexOf(k); if (i >= 0 && i !== col.tel) brutos.push(l[i]); }
+      const fones = [...new Set(brutos.map(normalizarTelefone).filter(Boolean))];
+      telefone = fones[0] || '';
+      if (fones[1]) extras['Telefone 2'] = formatarTelefone(fones[1]);
+      if (fones[2]) extras['Telefone 3'] = formatarTelefone(fones[2]);
+    } else {
+      // telefone que não dá para discar (sem DDD, por exemplo) fica visível na ficha
+      const telBruto = numeroComDdd(l, col.tel, col.ddd);
+      telefone = col.tel >= 0 ? normalizarTelefone(telBruto) : '';
+      if (telBruto && !/^0+$/.test(telBruto) && !telefone) extras['Telefone (sem DDD)'] = telBruto;
+      if (col.tel2 >= 0) {
+        const t2 = normalizarTelefone(numeroComDdd(l, col.tel2, col.ddd2));
+        if (t2 && t2 !== telefone) extras['Telefone 2'] = formatarTelefone(t2);
+      }
+
     }
     const lead = {
       id: idFinal, nome, cpf,
@@ -431,7 +538,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
     porId.set(id, lead);
     resumo.validas++;
   }
-  return { colunas: { nome: cab[col.nome], cpf: cab[col.cpf], tel: col.tel >= 0 ? (col.ddd >= 0 ? `${cab[col.ddd]} + ${cab[col.tel]}` : cab[col.tel]) : null, extras: layoutNv ? NV_CAMPOS.length : extrasUsados.length }, leads, ignorados, resumo };
+  return { colunas: { nome: cab[col.nome], cpf: cab[col.cpf], tel: col.tel >= 0 ? (col.ddd >= 0 ? `${cab[col.ddd]} + ${cab[col.tel]}` : cab[col.tel]) : null, extras: layoutForn || layoutNv ? Object.keys(leads[0]?.extras || {}).length : extrasUsados.length }, leads, ignorados, resumo };
 }
 
 // ---------- estrutura (planilha de funcionários) ----------
@@ -802,4 +909,34 @@ export function aplicarExpiracao(leads, produtos, agora = Date.now()) {
     const limite = expiradoEm(l, horas.get(l.produtoId), agora);
     return limite === null ? l : { ...l, status: 'perdido', motivo: MOTIVO_EXPIRADO, expirado: true, expiradoEm: limite };
   });
+}
+
+// Lista de CPFs para mandar ao Nova Vida (higienização): só CPF válido, sem repetir,
+// sem quem já entrou nesse produto há menos de DIAS_BLOQUEIO dias (não paga duas vezes).
+export function cpfsParaHigienizar(linhas, { produtoId, existentes = new Set(), ultimaEntrada = new Map(), agora = Date.now() }) {
+  if (!linhas.length) throw new Error('A planilha está vazia.');
+  const cab = linhas[0].map(normCab);
+  let ic = cab.findIndex((c) => c === 'cpf' || c === 'cpf cnpj' || /^cpf( |$)/.test(c));
+  let inicio = 1;
+  if (ic < 0) { ic = 0; inicio = 0; } // arquivo só com CPFs, sem título
+  const cpfs = [];
+  const vistos = new Set();
+  const resumo = { lidas: 0, invalidos: 0, repetidos: 0, jaNaBase: 0, validos: 0 };
+  for (let i = inicio; i < linhas.length; i++) {
+    const bruto = linhas[i][ic];
+    if (limparTexto(bruto) === '') continue;
+    resumo.lidas++;
+    const cpf = normalizarCpf(bruto);
+    if (!cpfValido(cpf)) { resumo.invalidos++; continue; }
+    if (vistos.has(cpf)) { resumo.repetidos++; continue; }
+    vistos.add(cpf);
+    const id = idLead(produtoId, cpf);
+    if (existentes.has(id) || ultimaEntrada.has(id)) {
+      const quando = ultimaEntrada.get(id);
+      if (!Number.isFinite(quando) || agora - quando < DIAS_BLOQUEIO * MS_DIA) { resumo.jaNaBase++; continue; }
+    }
+    cpfs.push(cpf);
+  }
+  resumo.validos = cpfs.length;
+  return { cpfs, resumo };
 }
