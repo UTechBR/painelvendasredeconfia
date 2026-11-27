@@ -8,6 +8,7 @@ import { lerXlsx } from './xlsx.js';
 import { iniciarRede } from './fundo.js';
 import { bmgApi } from './bmg-config.js';
 import { blocoBmg } from './bmg.js';
+import { nvApi } from './nv-config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -1821,11 +1822,43 @@ async function excluirRoteiro(meta) {
   } catch (e) { console.error('excluir roteiro', e?.code || e); aviso('Não consegui excluir.', 'erro'); }
 }
 
+
+// ---------- Nova Vida (higienização por API, só CPF) ----------
+const CUSTO_NV = 0.03; // R$ por CPF consultado
+const cacheNv = new Map(); // cpf -> resultado já pago nesta sessão (não paga de novo se der erro no meio)
+const LOTE_NV = 40;
+
+async function consultarNovaVida(cpfs, progresso) {
+  const pendentes = [...new Set(cpfs)].filter((c) => !cacheNv.has(c));
+  let parou = null;
+  const erros = [];
+  for (let i = 0; i < pendentes.length; i += LOTE_NV) {
+    progresso(i, pendentes.length);
+    const r = await fetch(`${nvApi.replace(/\/+$/, '')}/higienizar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await auth.currentUser.getIdToken()}` },
+      body: JSON.stringify({ cpfs: pendentes.slice(i, i + LOTE_NV) }),
+    });
+    let j = null;
+    try { j = await r.json(); } catch { /* sem corpo */ }
+    if (!r.ok) throw new Error(j?.erro || 'Não consegui falar com o servidor do Nova Vida.');
+    for (const x of j.resultados || []) {
+      if (x.status === 'retorno' || x.status === 'sem_retorno') cacheNv.set(x.cpf, x);
+      else if (x.status === 'erro') erros.push(x.cpf);
+    }
+    if (j.parou) { parou = j.parou; break; }
+  }
+  progresso(pendentes.length, pendentes.length);
+  return { parou, erros };
+}
+
 // ---------- IMPORTAR (admin) ----------
 function viewImportar() {
   const produto = h('select', { required: true }, h('option', { value: '', text: 'Escolha…' }), produtosAtivos().map((p) => h('option', { value: p.id, text: p.nome })));
   const origem = h('input', { type: 'text', maxlength: '60', placeholder: 'Ex.: Base Saque Outubro, Campanha Instagram' });
   const arquivo = h('input', { type: 'file', accept: '.xlsx,.csv,.txt' });
+  const atualizarExist = h('input', { type: 'checkbox', id: 'atualizar-existentes' });
+  const higienizarNv = h('input', { type: 'checkbox', id: 'higienizar-nv' });
   const arquivoNv = h('input', { type: 'file', accept: '.xlsx,.csv,.txt' });
   const destino = h('select', {},
     h('option', { value: '', text: 'O Coordenador divide entre as lojas (padrão)' }),
@@ -1849,7 +1882,7 @@ function viewImportar() {
     if (!produto.value || org.length < 2 || !arq) { limpar(saida); preparado = null; ultimaAssinatura = ''; return; }
     // evita refazer a leitura (e apagar o botão) quando nada mudou, p.ex. ao sair de um campo
     const arqNv = arquivoNv.files[0];
-    const assinatura = `${produto.value}|${org}|${arq.name}|${arq.size}|${arq.lastModified}|${arqNv ? `${arqNv.name}|${arqNv.size}|${arqNv.lastModified}` : ''}`;
+    const assinatura = `${produto.value}|${org}|${arq.name}|${arq.size}|${arq.lastModified}|${arqNv ? `${arqNv.name}|${arqNv.size}|${arqNv.lastModified}` : ''}|${atualizarExist.checked}`;
     if (assinatura === ultimaAssinatura) return;
     ultimaAssinatura = assinatura;
     if (!estado.leadsPronto) { limpar(saida); saida.append(carregandoLogo('Aguarde: carregando os leads existentes…')); ultimaAssinatura = ''; return; }
@@ -1873,12 +1906,23 @@ function viewImportar() {
         if (!(ultimaEntrada.get(k) >= ms)) ultimaEntrada.set(k, ms);
       }
       const loteId = `l${Date.now().toString(36)}`;
-      const r = L.prepararLeads(linhas, { produtoId: produto.value, loteId, origem: org, existentes, ultimaEntrada });
-      novoPreparado = { ...r, loteId, origem: org, produtoId: produto.value };
+      // lead mais recente de cada CPF nesse produto (é ele que recebe a atualização)
+      const ultimoIdPorBase = new Map();
+      const msDe = (l) => (typeof l.criadoEm?.toMillis === 'function' ? l.criadoEm.toMillis() : Date.now());
+      for (const l of leadsLista()) {
+        if (!l.produtoId || !l.cpf || l.indicacao) continue;
+        const k = L.idLead(l.produtoId, l.cpf);
+        const atual = ultimoIdPorBase.get(k);
+        if (!atual || msDe(l) >= atual.ms) ultimoIdPorBase.set(k, { id: l.id, ms: msDe(l) });
+      }
+      const mapaIds = new Map([...ultimoIdPorBase].map(([k, v]) => [k, v.id]));
+      const r = L.prepararLeads(linhas, { produtoId: produto.value, loteId, origem: org, existentes, ultimaEntrada, atualizar: atualizarExist.checked, ultimoIdPorBase: mapaIds });
+      const opcoes = { produtoId: produto.value, loteId, origem: org, existentes, ultimaEntrada, atualizar: atualizarExist.checked, ultimoIdPorBase: mapaIds };
+      novoPreparado = { ...r, loteId, origem: org, produtoId: produto.value, refazer: (retornoApi) => L.prepararLeads(linhas, { ...opcoes, retornoApi }) };
       const rs = r.resumo;
       novoConteudo.push(
         h('div', { class: 'cartao' },
-          h('h3', { text: `${rs.validas} leads prontos para importar` }),
+          h('h3', { text: rs.validas || !rs.atualizar ? `${rs.validas} leads prontos para importar` : `${rs.atualizar} leads para atualizar` }),
           h('p', { class: 'dica', text: `Colunas usadas: nome = "${r.colunas.nome}", CPF = "${r.colunas.cpf}", telefone = ${r.colunas.tel ? `"${r.colunas.tel}"` : 'não encontrado'}; ${r.colunas.extras} coluna(s) extra(s) guardadas na ficha.` }),
           h('ul', {},
             uniao ? h('li', { text: `${uniao.resumo.comRetorno} com retorno do Nova Vida, ${uniao.resumo.semRetorno} sem retorno (entram só com os dados do fornecedor)${uniao.resumo.soNoRetorno ? `; ${uniao.resumo.soNoRetorno} CPF(s) do Nova Vida não estão na planilha do fornecedor (ignorados)` : ''}` }) : null,
@@ -1886,11 +1930,12 @@ function viewImportar() {
             rs.semNome ? h('li', { text: `${rs.semNome} sem nome (ignorados)` }) : null,
             rs.duplicadasNoArquivo ? h('li', { text: `${rs.duplicadasNoArquivo} CPF repetido no arquivo (ignorados)` }) : null,
             rs.ofertasUnidas ? h('li', { text: `${rs.ofertasUnidas} linha(s) com CPF repetido: as ofertas foram unidas no mesmo lead` }) : null,
+            rs.atualizar ? h('li', { text: `${rs.atualizar} já estão na base: só os dados serão atualizados (status, observação e consultor ficam como estão)` }) : null,
             rs.jaExistem ? h('li', { text: `${rs.jaExistem} já entraram nesse produto há menos de ${L.DIAS_BLOQUEIO} dias (ignorados)` }) : null,
             rs.reentradas ? h('li', { text: `${rs.reentradas} já estavam na base há mais de ${L.DIAS_BLOQUEIO} dias e entram de novo como lead novo` }) : null),
           r.ignorados.length ? h('details', {}, h('summary', { text: 'Ver linhas ignoradas' }), h('ul', {}, r.ignorados.slice(0, 50).map((i) => h('li', { text: `Linha ${i.linha}: ${i.motivo}` })), r.ignorados.length > 50 ? h('li', { text: `… e mais ${r.ignorados.length - 50}` }) : null)) : null,
           h('div', { style: 'display:flex;justify-content:flex-end;margin-top:12px' },
-            h('button', { class: 'btn', disabled: !rs.validas, text: `Importar ${rs.validas} leads`, onclick: (e) => importar(e.target) }))));
+            h('button', { class: 'btn', disabled: !rs.validas && !rs.atualizar, text: [rs.validas ? `Importar ${rs.validas} leads` : '', rs.atualizar ? `Atualizar ${rs.atualizar}` : ''].filter(Boolean).join(' e '), onclick: (e) => importar(e.target) }))));
     } catch (err) {
       const dica = /NOME e CPF/.test(err.message || '') ? ' Se a planilha tem só CPF, use primeiro o passo 1 (higienizar no Nova Vida).' : '';
       novoConteudo.push(h('div', { class: 'erro', role: 'alert', text: (err.message || 'Não consegui ler o arquivo.') + dica }));
@@ -1904,8 +1949,38 @@ function viewImportar() {
   async function importar(botao) {
     if (!preparado) return;
     botao.disabled = true;
-    const p = preparado;
+    let p = preparado;
+    const textoBotao = botao.textContent;
+    const nvStatus = new Map(); // cpf -> 'retorno' | 'sem_retorno'
     try {
+      if (higienizarNv.checked && nvApi) {
+        const recente = (x) => { const t = x?.higienizadoEm; const ms = typeof t?.toMillis === 'function' ? t.toMillis() : 0; return ms && Date.now() - ms < L.DIAS_BLOQUEIO * 86400000; };
+        const atual = new Map(leadsLista().map((x) => [x.id, x]));
+        const cpfs = [...p.leads.map((x) => x.cpf), ...(p.atualizacoes || []).filter((u) => !recente(atual.get(u.id))).map((u) => u.cpf)];
+        const novos = [...new Set(cpfs)].filter((c) => !cacheNv.has(c));
+        if (novos.length) {
+          const custo = (novos.length * CUSTO_NV).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+          const ok = await confirmar('Higienizar no Nova Vida', `Vou consultar ${novos.length} CPFs no Nova Vida (cada consulta é cobrada). Custo estimado: ${custo}. Quem já foi higienizado há menos de ${L.DIAS_BLOQUEIO} dias não entra na conta.`, 'Consultar e importar');
+          if (!ok) { botao.disabled = false; return; }
+          let res;
+          try {
+            res = await consultarNovaVida(novos, (feitos, total) => { botao.textContent = `Higienizando ${feitos} de ${total}…`; });
+          } catch (e) {
+            aviso(`${e.message || 'Não consegui falar com o Nova Vida.'} O que já foi consultado não é cobrado de novo se você tentar outra vez.`, 'erro');
+            botao.disabled = false; botao.textContent = textoBotao; return;
+          }
+          const { parou, erros } = res;
+          if (parou || erros.length) {
+            const motivo = parou ? `${parou} ` : '';
+            const sigo = await confirmar('Nem tudo foi higienizado', `${motivo}${erros.length ? `${erros.length} CPF(s) deram erro. ` : ''}Importo mesmo assim, com o que já voltou? Quem ficou sem retorno entra só com os dados do fornecedor (dá para atualizar depois).`, 'Importar mesmo assim');
+            if (!sigo) { botao.disabled = false; botao.textContent = textoBotao; return; }
+          }
+        }
+        const retornoApi = new Map();
+        for (const c of cpfs) { const x = cacheNv.get(c); if (x) { nvStatus.set(c, x.status); if (x.status === 'retorno') retornoApi.set(c, x.dados); } }
+        p = { ...p, ...p.refazer(retornoApi) };
+        botao.textContent = textoBotao;
+      }
       const nomeLote = `${nomeProduto(p.produtoId)} · ${p.origem} · ${agoraBr()}`;
       const lojaIds = lojasAtivas().map((x) => x.id);
       if (destino.value === '*' && !lojaIds.length) { aviso('Não há loja ativa para receber os leads.', 'erro'); botao.disabled = false; return; }
@@ -1916,9 +1991,20 @@ function viewImportar() {
         nome: l.nome, cpf: l.cpf, telefone: l.telefone, produtoId: l.produtoId, loteId: l.loteId, origem: l.origem, extras: l.extras, ord: l.ord,
         lojaId: lojaDe[i], ...(direto ? { enviadoEm: serverTimestamp() } : {}), consultorId: null, status: 'novo', motivo: '', obs: '', vendaEm: '', indicacoes: [], indicacao: false, indicadoPor: '', indicadoDe: '',
         criadoEm: serverTimestamp(), hist: [],
+        ...(nvStatus.has(l.cpf) ? { higienizadoEm: serverTimestamp(), nvStatus: nvStatus.get(l.cpf) } : {}),
       }, 'set']));
+      const atual = new Map(leadsLista().map((x) => [x.id, x]));
+      for (const u of (p.atualizacoes || [])) {
+        const velho = atual.get(u.id);
+        if (!velho) continue;
+        const dados = { extras: { ...(velho.extras || {}), ...u.extras }, dadosAtualizadosEm: serverTimestamp() };
+        if (nvStatus.has(u.cpf)) { dados.higienizadoEm = serverTimestamp(); dados.nvStatus = nvStatus.get(u.cpf); }
+        if (u.telefone) dados.telefone = u.telefone;
+        ops.push([doc(db, 'leads', u.id), dados, 'update']);
+      }
+      if (!p.leads.length) ops.shift(); // sem lead novo, não cria lote vazio
       await gravarEmLotes(ops);
-      aviso(direto ? `${p.leads.length} leads importados e enviados direto aos supervisores.` : `${p.leads.length} leads importados.`);
+      aviso(p.atualizacoes?.length && !p.leads.length ? `${p.atualizacoes.length} leads atualizados.` : direto ? `${p.leads.length} leads importados e enviados direto aos supervisores.` : `${p.leads.length} leads importados.`);
       estado.importarEmUso = false;
       estado.aba = 'distribuir';
       telaApp();
@@ -1999,13 +2085,15 @@ function viewImportar() {
   produto.addEventListener('change', analisarCpfs);
 
   estado.importarEmUso = false;
-  [produto, origem, arquivo, arquivoNv, destino].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
+  [produto, origem, arquivo, arquivoNv, destino, atualizarExist].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
   return h('div', {}, h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
     h('p', { class: 'dica', text: 'Suba a planilha do fornecedor (ou só os CPFs). Eu tiro os inválidos, os repetidos e quem já está na base, e te dou a lista de CPFs para o Nova Vida.' }),
     campo('Planilha do fornecedor ou lista de CPFs (.xlsx ou .csv)', arqCpfs), saidaCpfs),
   h('div', { class: 'cartao' }, h('h2', { text: 'Passo 2 · Importar leads' }),
     h('p', { class: 'dica', text: 'A planilha precisa ter as colunas NOME e CPF. Telefone é opcional; as outras colunas ficam guardadas na ficha do lead.' }),
     h('div', { class: 'linha' }, campo('Produto', produto), campo('De onde vieram esses leads?', origem, 'Obrigatório. Aparece em cada lead.'), campo('Planilha do fornecedor (.xlsx ou .csv)', arquivo), campo('Retorno do Nova Vida (opcional)', arquivoNv, 'Junto, os dados do Nova Vida entram na ficha e o valor do empréstimo continua o do fornecedor.')),
+    nvApi ? h('div', { class: 'linha' }, h('label', { class: 'check' }, higienizarNv, ` Higienizar no Nova Vida ao importar (R$ ${CUSTO_NV.toFixed(2).replace('.', ',')} por CPF; pergunta antes de cobrar)`)) : null,
+    h('div', { class: 'linha' }, h('label', { class: 'check' }, atualizarExist, ' Atualizar os dados de quem já está na base (mantém status, observação e consultor)')),
     h('div', { class: 'linha' }, campo('Para onde vão esses leads?', destino, 'CLT do Vende Aí (simulação BMG aprovada) vai direto para o supervisor distribuir aos consultores.'))), saida, listaLotes);
 }
 

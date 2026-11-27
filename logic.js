@@ -351,6 +351,38 @@ function extrasLayoutFornecedor(l, cabNorm) {
   return e;
 }
 
+
+// ---------- retorno da API do Nova Vida (consulta 2414, só CPF) ----------
+const nomeBanco = (k) => String(k).replace(/^BANCO_/, '').replace(/_/g, ' ').toLowerCase().replace(/(^|\s)\S/g, (m) => m.toUpperCase());
+
+export function extrasDaApi(d) {
+  const e = {};
+  const put = (rotulo, valor, formato) => { const x = formatarExtra(valor, formato); if (x) e[rotulo] = x; };
+  put('Sexo', d.sexo, 'sexo');
+  put('Nascimento', d.nascimento, 'data');
+  const idade = idadeDe(e['Nascimento']);
+  if (idade) e['Idade'] = idade;
+  put('Profissão provável', d.profissao, 'titulo');
+  if (Number.isFinite(d.renda)) put('Renda estimada', String(d.renda), 'dinheiro');
+  put('Classe econômica', d.classe);
+  put('Melhor horário para ligar', d.melhorHorario, 'horario');
+  put('E-mail', d.email, 'minusc');
+  const cidade = [formatarExtra(d.cidade, 'titulo'), limparTexto(d.uf).toUpperCase()].filter(Boolean).join(' - ');
+  if (cidade) e['Cidade'] = cidade;
+  if (Number.isFinite(d.scoreCredito)) e['Score'] = String(d.scoreCredito);
+  put('Perfil de crédito', d.persona, 'frase');
+  put('Score digital', d.scoreDigital);
+  if (Number.isFinite(d.propensao)) e['Propensão a pagar'] = String(d.propensao);
+  put('Perfil CLT', d.scoreClt, 'frase');
+  put('Tempo de emprego (médio)', d.tempoMedio, 'frase');
+  put('Rotatividade', d.turnover, 'frase');
+  put('Risco ocupacional', d.riscoOcupacional, 'frase');
+  if (d.aprovadoBmg === true) e['Aprovado no BMG'] = 'Sim';
+  else if (d.aprovadoBmg === false) e['Aprovado no BMG'] = 'Não';
+  if (Array.isArray(d.bancosAprovados) && d.bancosAprovados.length) e['Aprovado em'] = d.bancosAprovados.map(nomeBanco).join(', ').slice(0, 200);
+  return e;
+}
+
 // Junta a planilha do fornecedor com o retorno do Nova Vida pelo CPF.
 // Sai uma tabela só: colunas do fornecedor + colunas do Nova Vida (quem não voltou fica com elas vazias).
 export function unirComRetornoNv(linhasForn, linhasNv) {
@@ -386,9 +418,9 @@ export function unirComRetornoNv(linhasForn, linhasNv) {
 export const GRUPOS_FICHA = [
   { titulo: 'Oferta', chaves: ['Margem disponível', 'Elegível', 'Garantia', 'Alertas', 'Válido até'] },
   { titulo: 'Contato', chaves: ['Telefone 2', 'Telefone 3', 'Telefone (sem DDD)', 'Melhor horário para ligar', 'E-mail', 'E-mail 2', 'E-mail 3'] },
-  { titulo: 'Perfil', chaves: ['Nome da mãe', 'Nascimento', 'Data de nascimento', 'Sexo', 'Profissão provável', 'Fonte de renda', 'Faixa de renda', 'Classe econômica', 'Possui veículo', 'Possui imóvel'] },
+  { titulo: 'Perfil', chaves: ['Nome da mãe', 'Nascimento', 'Data de nascimento', 'Sexo', 'Renda estimada', 'Profissão provável', 'Fonte de renda', 'Faixa de renda', 'Classe econômica', 'Possui veículo', 'Possui imóvel'] },
   { titulo: 'Endereço', chaves: ['Endereço', 'Bairro', 'Cidade', 'CEP', 'Outro endereço'] },
-  { titulo: 'Crédito', chaves: ['Faixa de score', 'Score', 'Score digital', 'Perfil de crédito', 'Propensão a pagar', 'Possui FGTS', 'Valor do empréstimo'] },
+  { titulo: 'Crédito', chaves: ['Faixa de score', 'Score', 'Score digital', 'Perfil de crédito', 'Propensão a pagar', 'Possui FGTS', 'Perfil CLT', 'Tempo de emprego (médio)', 'Rotatividade', 'Risco ocupacional', 'Aprovado no BMG', 'Aprovado em', 'Valor do empréstimo'] },
   { titulo: 'Vínculo', chaves: ['Empresa (vínculo)', 'CNPJ do vínculo', 'Empregador', 'CNPJ do empregador', 'Matrícula', 'Data de admissão', 'PEP'] },
 ];
 // Campos que a ficha mostra fora dos grupos (etiquetas ao lado do telefone, idade no cabeçalho), não como linha.
@@ -447,7 +479,7 @@ const MS_DIA = 86400000;
 // ultimaEntrada: Map(idBase -> momento (ms) em que o CPF entrou por último nesse produto).
 // Dentro de DIAS_BLOQUEIO dias o CPF não entra de novo; depois disso entra como um lead novo
 // (id com sufixo do lote), sem apagar nem sobrescrever o lead antigo.
-export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = new Set(), ultimaEntrada = new Map(), agora = Date.now() }) {
+export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = new Set(), ultimaEntrada = new Map(), agora = Date.now(), atualizar = false, ultimoIdPorBase = new Map(), retornoApi = new Map() }) {
   if (!linhas.length) throw new Error('A planilha está vazia.');
   const cab = linhas[0];
   const col = detectarColunas(cab);
@@ -464,7 +496,8 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
   const leads = [];
   const ignorados = [];
   const vistos = new Set();
-  const resumo = { lidas: 0, validas: 0, cpfInvalido: 0, semNome: 0, duplicadasNoArquivo: 0, jaExistem: 0, ofertasUnidas: 0, reentradas: 0 };
+  const resumo = { lidas: 0, validas: 0, cpfInvalido: 0, semNome: 0, duplicadasNoArquivo: 0, jaExistem: 0, ofertasUnidas: 0, reentradas: 0, atualizar: 0 };
+  const atualizacoes = []; // leads que já estão na base e só recebem dados novos (status, obs e consultor ficam)
   const porId = new Map();
 
   for (let i = 1; i < linhas.length; i++) {
@@ -487,7 +520,10 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
     if (vistos.has(id)) { resumo.duplicadasNoArquivo++; ignorados.push({ linha: i + 1, motivo: 'CPF repetido no arquivo' }); continue; }
     vistos.add(id);
     let idFinal = idBase;
-    if (existentes.has(idBase) || ultimaEntrada.has(idBase)) {
+    let paraAtualizar = false;
+    if (atualizar && (existentes.has(idBase) || ultimaEntrada.has(idBase))) {
+      paraAtualizar = true;
+    } else if (existentes.has(idBase) || ultimaEntrada.has(idBase)) {
       const quando = ultimaEntrada.get(idBase);
       if (!Number.isFinite(quando) || agora - quando < DIAS_BLOQUEIO * MS_DIA) {
         resumo.jaExistem++; ignorados.push({ linha: i + 1, motivo: `já entrou nesse produto há menos de ${DIAS_BLOQUEIO} dias` }); continue;
@@ -528,6 +564,24 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
       }
 
     }
+    const api = retornoApi.get(cpf);
+    if (api) {
+      // Nova Vida (API): completa a ficha sem sobrescrever o que já veio; telefone com WhatsApp passa na frente
+      for (const [k, v] of Object.entries(extrasDaApi(api))) if (extras[k] === undefined) extras[k] = v;
+      const fonesApi = [...(api.telefones || [])].sort((a, b) => Number(b.whatsapp) - Number(a.whatsapp)).map((t) => ({ n: normalizarTelefone(t.numero), wa: t.whatsapp })).filter((t) => t.n);
+      const atuais = [telefone, soDigitos(extras['Telefone 2']), soDigitos(extras['Telefone 3'])].map(normalizarTelefone).filter(Boolean);
+      const todos = [...new Set([...fonesApi.map((t) => t.n), ...atuais])];
+      telefone = todos[0] || telefone;
+      delete extras['Telefone 2']; delete extras['Telefone 3'];
+      if (todos[1]) extras['Telefone 2'] = formatarTelefone(todos[1]);
+      if (todos[2]) extras['Telefone 3'] = formatarTelefone(todos[2]);
+      if (fonesApi.some((t) => t.wa && t.n === telefone)) extras['WhatsApp (telefone 1)'] = 'Sim'; else delete extras['WhatsApp (telefone 1)'];
+    }
+    if (paraAtualizar) {
+      atualizacoes.push({ id: ultimoIdPorBase.get(idBase) || idBase, cpf, nome, telefone, extras });
+      resumo.atualizar++;
+      continue;
+    }
     const lead = {
       id: idFinal, nome, cpf,
       telefone,
@@ -538,7 +592,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
     porId.set(id, lead);
     resumo.validas++;
   }
-  return { colunas: { nome: cab[col.nome], cpf: cab[col.cpf], tel: col.tel >= 0 ? (col.ddd >= 0 ? `${cab[col.ddd]} + ${cab[col.tel]}` : cab[col.tel]) : null, extras: layoutForn || layoutNv ? Object.keys(leads[0]?.extras || {}).length : extrasUsados.length }, leads, ignorados, resumo };
+  return { atualizacoes, colunas: { nome: cab[col.nome], cpf: cab[col.cpf], tel: col.tel >= 0 ? (col.ddd >= 0 ? `${cab[col.ddd]} + ${cab[col.tel]}` : cab[col.tel]) : null, extras: layoutForn || layoutNv ? Object.keys(leads[0]?.extras || {}).length : extrasUsados.length }, leads, ignorados, resumo };
 }
 
 // ---------- estrutura (planilha de funcionários) ----------
