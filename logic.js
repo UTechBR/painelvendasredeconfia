@@ -479,7 +479,7 @@ const MS_DIA = 86400000;
 // ultimaEntrada: Map(idBase -> momento (ms) em que o CPF entrou por último nesse produto).
 // Dentro de DIAS_BLOQUEIO dias o CPF não entra de novo; depois disso entra como um lead novo
 // (id com sufixo do lote), sem apagar nem sobrescrever o lead antigo.
-export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = new Set(), ultimaEntrada = new Map(), agora = Date.now(), atualizar = false, ultimoIdPorBase = new Map(), retornoApi = new Map() }) {
+export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = new Set(), ultimaEntrada = new Map(), agora = Date.now(), atualizar = false, ultimoIdPorBase = new Map(), retornoApi = new Map(), semDocumento = new Set() }) {
   if (!linhas.length) throw new Error('A planilha está vazia.');
   const cab = linhas[0];
   const col = detectarColunas(cab);
@@ -521,7 +521,8 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
     vistos.add(id);
     let idFinal = idBase;
     let paraAtualizar = false;
-    if (atualizar && (existentes.has(idBase) || ultimaEntrada.has(idBase))) {
+    // semDocumento: CPF que só existe na memória de leads apagados (não há lead para atualizar; segue bloqueado por 30 dias)
+    if (atualizar && !semDocumento.has(idBase) && (existentes.has(idBase) || ultimaEntrada.has(idBase))) {
       paraAtualizar = true;
     } else if (existentes.has(idBase) || ultimaEntrada.has(idBase)) {
       const quando = ultimaEntrada.get(idBase);
@@ -993,4 +994,45 @@ export function cpfsParaHigienizar(linhas, { produtoId, existentes = new Set(), 
   }
   resumo.validos = cpfs.length;
   return { cpfs, resumo };
+}
+
+// ---------- limpeza de lead CLT antigo ----------
+// CLT esfria rápido: depois de LIMPEZA_CLT_HORAS na plataforma o lead é apagado (menos que o painel carregue à toa).
+// Ficam de fora: venda fechada e retorno agendado para o futuro. O CPF apagado vai para uma memória leve
+// (cpfsAntigos) por DIAS_BLOQUEIO dias, para a regra de duplicado e o "não cobrar o Nova Vida de novo" continuarem valendo.
+export const LIMPEZA_CLT_HORAS = 48;
+const msDoCampo = (t) => (t && typeof t.toMillis === 'function' ? t.toMillis() : (Number.isFinite(t) ? t : null));
+const ehCltNome = (p) => semAcento(String(p?.nome || '')).trim().toLowerCase() === 'clt';
+
+export function leadsParaLimpar(leads, produtos, agora = Date.now()) {
+  const clt = new Set(produtos.filter(ehCltNome).map((p) => p.id));
+  const limite = agora - LIMPEZA_CLT_HORAS * 3600000;
+  return leads.filter((l) => {
+    if (!clt.has(l.produtoId) || l.status === 'venda') return false;
+    const criado = msDoCampo(l.criadoEm);
+    if (criado === null || criado >= limite) return false;
+    if (l.status === 'retornar' && l.retornarEm) {
+      const t = new Date(`${l.retornarEm}T${l.retornarHora || '00:00'}:00`).getTime();
+      if (Number.isFinite(t) && t > agora) return false;
+    }
+    return true;
+  });
+}
+
+// Registros de memória (um por CPF+produto, com a entrada mais recente) para os leads que serão apagados.
+export function memoriaDosApagados(leads) {
+  const mapa = new Map();
+  for (const l of leads) {
+    if (!l.produtoId || !l.cpf) continue;
+    const id = idLead(l.produtoId, l.cpf);
+    const entrou = msDoCampo(l.criadoEm);
+    if (entrou === null) continue;
+    const atual = mapa.get(id);
+    if (atual && atual.entrouEm >= entrou) continue;
+    const reg = { cpf: l.cpf, produtoId: l.produtoId, entrouEm: entrou };
+    const hig = msDoCampo(l.higienizadoEm);
+    if (hig !== null) { reg.higienizadoEm = hig; if (l.nvStatus) reg.nvStatus = String(l.nvStatus); }
+    mapa.set(id, reg);
+  }
+  return mapa;
 }

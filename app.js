@@ -458,6 +458,65 @@ function ouvir(consulta, aoReceber, silencioso = false) {
 }
 const docsComId = (snap) => snap.docs.map((d) => ({ _uid: d.id, id: d.id, ...d.data() }));
 
+// ---------- limpeza de lead CLT antigo + memória de CPFs apagados ----------
+// Só o administrador apaga. O CPF apagado fica em cpfsAntigos por L.DIAS_BLOQUEIO dias (regra de duplicado e "não cobrar de novo").
+const msDe30Dias = L.DIAS_BLOQUEIO * 86400000;
+let memoriaCache = { em: 0, mapa: new Map() };
+async function carregarMemoriaCpfs() {
+  if (!ehAdmin()) return new Map();
+  if (Date.now() - memoriaCache.em < 60000) return memoriaCache.mapa;
+  const mapa = new Map();
+  try {
+    const s = await getDocs(query(collection(db, 'cpfsAntigos'), where('entrouEm', '>=', Date.now() - msDe30Dias)));
+    s.forEach((d) => { const v = d.data(); if (Number.isFinite(v.entrouEm)) mapa.set(d.id, v); });
+    memoriaCache = { em: Date.now(), mapa };
+  } catch (e) { console.error('memória de CPFs', e?.code || e); }
+  return mapa;
+}
+// junta a memória no "quando cada CPF entrou por último"; devolve os CPFs que só existem na memória (sem lead para atualizar)
+function mesclarMemoria(ultimaEntrada, memoria) {
+  const semDocumento = new Set();
+  const comLead = new Set();
+  for (const l of leadsLista()) { comLead.add(l.id); if (l.produtoId && l.cpf) comLead.add(L.idLead(l.produtoId, l.cpf)); }
+  for (const [k, v] of memoria) {
+    if (!(ultimaEntrada.get(k) >= v.entrouEm)) ultimaEntrada.set(k, v.entrouEm);
+    if (!comLead.has(k)) semDocumento.add(k);
+  }
+  return semDocumento;
+}
+async function limparLeadsAntigos() {
+  if (!ehAdmin() || estado.limpezaFeita) return;
+  estado.limpezaFeita = true;
+  try {
+    const alvo = L.leadsParaLimpar([...estado.leadsMap.values()], estado.produtos);
+    let apagados = 0;
+    if (alvo.length) {
+      const POR_LOTE = 150; // cada lead gasta 2 escritas (apaga o lead + guarda o CPF)
+      for (let i = 0; i < alvo.length; i += POR_LOTE) {
+        const parte = alvo.slice(i, i + POR_LOTE);
+        const lote = writeBatch(db);
+        const regs = L.memoriaDosApagados(parte);
+        for (const [id, reg] of regs) lote.set(doc(db, 'cpfsAntigos', id), { ...reg, apagadoEm: serverTimestamp() });
+        for (const l of parte) lote.delete(doc(db, 'leads', l.id));
+        await lote.commit();
+        apagados += parte.length;
+      }
+    }
+    // limpa da memória o que passou de 30 dias
+    const velhos = await getDocs(query(collection(db, 'cpfsAntigos'), where('entrouEm', '<', Date.now() - msDe30Dias)));
+    const docsVelhos = velhos.docs;
+    for (let i = 0; i < docsVelhos.length; i += 400) {
+      const lote = writeBatch(db);
+      docsVelhos.slice(i, i + 400).forEach((d) => lote.delete(d.ref));
+      await lote.commit();
+    }
+    memoriaCache = { em: 0, mapa: new Map() };
+    if (apagados) aviso(`Limpei ${apagados} lead(s) CLT com mais de ${L.LIMPEZA_CLT_HORAS}h (vendas e retornos agendados ficam).`);
+  } catch (e) {
+    console.error('limpeza', e?.code || e); // tenta de novo na próxima vez que o admin abrir o painel
+  }
+}
+
 function iniciarDados() {
   const me = estado.me;
   ouvir(collection(db, 'produtos'), (s) => {
@@ -495,6 +554,7 @@ function iniciarDados() {
     estado.leadsPronto = true;
     iniciarLembretes();
     agendarRender();
+    if (ehAdmin() && !estado.limpezaFeita && !s.metadata?.fromCache) limparLeadsAntigos();
   });
 }
 
@@ -1905,6 +1965,7 @@ function viewImportar() {
         const k = L.idLead(l.produtoId, l.cpf);
         if (!(ultimaEntrada.get(k) >= ms)) ultimaEntrada.set(k, ms);
       }
+      const semDocumento = mesclarMemoria(ultimaEntrada, await carregarMemoriaCpfs());
       const loteId = `l${Date.now().toString(36)}`;
       // lead mais recente de cada CPF nesse produto (é ele que recebe a atualização)
       const ultimoIdPorBase = new Map();
@@ -1916,8 +1977,8 @@ function viewImportar() {
         if (!atual || msDe(l) >= atual.ms) ultimoIdPorBase.set(k, { id: l.id, ms: msDe(l) });
       }
       const mapaIds = new Map([...ultimoIdPorBase].map(([k, v]) => [k, v.id]));
-      const r = L.prepararLeads(linhas, { produtoId: produto.value, loteId, origem: org, existentes, ultimaEntrada, atualizar: atualizarExist.checked, ultimoIdPorBase: mapaIds });
-      const opcoes = { produtoId: produto.value, loteId, origem: org, existentes, ultimaEntrada, atualizar: atualizarExist.checked, ultimoIdPorBase: mapaIds };
+      const r = L.prepararLeads(linhas, { produtoId: produto.value, loteId, origem: org, existentes, ultimaEntrada, atualizar: atualizarExist.checked, ultimoIdPorBase: mapaIds, semDocumento });
+      const opcoes = { produtoId: produto.value, loteId, origem: org, existentes, ultimaEntrada, atualizar: atualizarExist.checked, ultimoIdPorBase: mapaIds, semDocumento };
       novoPreparado = { ...r, loteId, origem: org, produtoId: produto.value, refazer: (retornoApi) => L.prepararLeads(linhas, { ...opcoes, retornoApi }) };
       const rs = r.resumo;
       novoConteudo.push(
@@ -2068,6 +2129,7 @@ function viewImportar() {
         const k = L.idLead(l.produtoId, l.cpf);
         if (!(ultimaEntrada.get(k) >= ms)) ultimaEntrada.set(k, ms);
       }
+      mesclarMemoria(ultimaEntrada, await carregarMemoriaCpfs());
       const { cpfs, resumo: rs } = L.cpfsParaHigienizar(linhas, { produtoId: produto.value, existentes, ultimaEntrada });
       saidaCpfs.append(
         h('h3', { text: `${rs.validos} CPFs para higienizar` }),
