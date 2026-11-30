@@ -833,7 +833,6 @@ function viewPainel() {
     card(`Vendas em ${nomeMes(mes)}`, String(vMes.length), `Mês passado: ${vAnt.length}`),
     comValor ? card('Valor vendido no mês', dinheiroBr(valorDe(vMes)), `Mês passado: ${dinheiroBr(valorDe(vAnt))}`) : null,
     card('Leads trabalhados no mês', String(tMes), `Mês passado: ${tAnt}`),
-    card('Conversão do mês', L.formatarPct(L.conversao(vMes.length, tMes)), `Mês passado: ${L.formatarPct(L.conversao(vAnt.length, tAnt))}`),
     card('Para trabalhar', String(paraTrabalhar), 'novos e que não atenderam'));
 
   // ---- hoje ----
@@ -923,14 +922,12 @@ function viewLeads() {
     .sort((a, b) => (porPrioridade ? (emAberto(b) - emAberto(a)) || (L.prioridadeLead(b) - L.prioridadeLead(a)) : 0)
       || ordemStatus(a) - ordemStatus(b) || (a.loteId < b.loteId ? 1 : a.loteId > b.loteId ? -1 : 0) || (a.ord ?? 0) - (b.ord ?? 0));
   const distribuidos = base.filter((l) => !l.indicacao && l.lojaId);
-  const vendasDist = distribuidos.filter((l) => l.status === 'venda').length;
 
   const cards = h('div', { class: 'cards' },
     L.STATUS.map((s) => h('button', {
       class: 'card dica-card', 'aria-pressed': String(f.status === s.id), 'data-desc': s.desc,
       onclick: () => { f.status = f.status === s.id ? '' : s.id; f.limite = LINHAS_POR_PAGINA; renderConteudo(); },
-    }, h('small', { text: s.nome }), h('strong', { text: contagem[s.id] }))),
-    h('div', { class: 'card' }, h('small', { text: 'Conversão' }), h('strong', { text: L.formatarPct(L.conversao(vendasDist, distribuidos.length)) })));
+    }, h('small', { text: s.nome }), h('strong', { text: contagem[s.id] }))));
 
   const selProduto = h('select', { onchange: (e) => { f.produto = e.target.value; f.limite = LINHAS_POR_PAGINA; renderConteudo(); } },
     h('option', { value: '', text: 'Todos os produtos' }), estado.produtos.map((p) => h('option', { value: p.id, text: p.nome, selected: f.produto === p.id })));
@@ -1551,7 +1548,6 @@ function viewRelatorio() {
   const cards = h('div', { class: 'cards' },
     h('div', { class: 'card' }, h('small', { text: 'Leads enviados' }), h('strong', { text: rel.geral.leads })),
     h('div', { class: 'card' }, h('small', { text: 'Vendas' }), h('strong', { text: rel.geral.vendas })),
-    h('div', { class: 'card' }, h('small', { text: 'Conversão' }), h('strong', { text: L.formatarPct(rel.geral.conv) })),
     semLoja ? h('div', { class: 'card' }, h('small', { text: 'A distribuir' }), h('strong', { text: semLoja })) : null);
 
   const celulaConv = (t) => (t && t.leads ? `${L.formatarPct(t.conv)} (${t.vendas}/${t.leads})` : '–');
