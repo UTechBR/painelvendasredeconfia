@@ -1189,7 +1189,7 @@ function abrirFicha(leadId, opcoes = {}) {
   const valorVenda = h('input', { type: 'text', inputmode: 'decimal', maxlength: '14', placeholder: '0,00', value: lead.valorVenda != null ? String(lead.valorVenda).replace('.', ',') : '' });
   const blocoVenda = h('div', {},
     h('div', { class: 'linha' }, campo('Data da venda', dataVenda), campo('Valor da venda em R$ (opcional)', valorVenda)),
-    h('div', { class: 'indic' }, h('b', { text: obrigIndic === L.TOTAL_INDICACOES ? `Quem mais esse cliente indica? Informe ${L.TOTAL_INDICACOES} pessoas (nome e CPF).` : `Quem mais esse cliente indica? Informe pelo menos ${obrigIndic} pessoa (nome e CPF). Pode preencher até ${L.TOTAL_INDICACOES}.` }),
+    h('div', { class: 'indic' }, h('b', { text: obrigIndic === L.TOTAL_INDICACOES ? `Quem mais esse cliente indica? Informe ${L.TOTAL_INDICACOES} pessoas (nome e CPF).` : (obrigIndic === 0 ? `Quem mais esse cliente indica? Opcional: pode preencher até ${L.TOTAL_INDICACOES} pessoas (nome e CPF).` : `Quem mais esse cliente indica? Informe pelo menos ${obrigIndic} pessoa (nome e CPF). Pode preencher até ${L.TOTAL_INDICACOES}.`) }),
       h('p', { class: 'dica', text: 'Elas viram novos leads para você trabalhar.' }),
       itensInd.map((it) => h('div', { class: 'item' }, it.nome, it.cpf, it.tel, it.erro))));
   const erroGeral = h('div', { class: 'erro', hidden: true, role: 'alert' });
@@ -1229,7 +1229,7 @@ function abrirFicha(leadId, opcoes = {}) {
       const v = L.validarIndicacoes(itensInd.map((it) => ({ nome: it.nome.value, cpf: it.cpf.value, telefone: it.tel.value })), lead.cpf, obrigIndic);
       if (!v.ok) {
         v.erros.forEach((e, i) => { if (e) { itensInd[i].erro.textContent = e; itensInd[i].erro.hidden = false; } });
-        erroGeral.textContent = obrigIndic === L.TOTAL_INDICACOES ? `Para fechar a venda, preencha as ${L.TOTAL_INDICACOES} indicações corretamente.` : `Para fechar a venda, preencha pelo menos ${obrigIndic} indicação (nome e CPF) corretamente.`;
+        erroGeral.textContent = obrigIndic === L.TOTAL_INDICACOES ? `Para fechar a venda, preencha as ${L.TOTAL_INDICACOES} indicações corretamente.` : (obrigIndic === 0 ? 'Há indicação preenchida de forma incompleta ou inválida: corrija ou apague os campos.' : `Para fechar a venda, preencha pelo menos ${obrigIndic} indicação (nome e CPF) corretamente.`);
         erroGeral.hidden = false;
         return;
       }

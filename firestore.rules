@@ -159,11 +159,11 @@ service cloud.firestore {
             // valor da venda (opcional): vazio ou número entre 0 e 100 milhões
             && (!('valorVenda' in request.resource.data) || request.resource.data.valorVenda == null
                 || (request.resource.data.valorVenda is number && request.resource.data.valorVenda >= 0 && request.resource.data.valorVenda < 100000000))
-            // venda fechada só com as indicações preenchidas (nome e CPF): CLT exige a 1ª e as outras podem ficar em branco;
+            // venda fechada só com as indicações preenchidas (nome e CPF): no CLT as indicações são opcionais (cada uma válida ou em branco);
             // os demais produtos exigem as 3
             && (request.resource.data.status != 'venda'
                 || (request.resource.data.indicacoes.size() >= 3
-                    && indicValida(request.resource.data.indicacoes[0])
+                    && (indicValida(request.resource.data.indicacoes[0]) || (resource.data.produtoId == 'clt' && indicVazia(request.resource.data.indicacoes[0])))
                     && (indicValida(request.resource.data.indicacoes[1]) || (resource.data.produtoId == 'clt' && indicVazia(request.resource.data.indicacoes[1])))
                     && (indicValida(request.resource.data.indicacoes[2]) || (resource.data.produtoId == 'clt' && indicVazia(request.resource.data.indicacoes[2]))))));
 
