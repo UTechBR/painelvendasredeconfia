@@ -1176,7 +1176,7 @@ function abrirFicha(leadId, opcoes = {}) {
   const blocoRetorno = h('div', {}, h('div', { class: 'linha' }, campo('Dia (obrigatório)', dataRetorno), campo('Hora (obrigatório)', horaRetorno)),
     h('p', { class: 'dica', text: 'Na hora marcada o painel mostra um aviso (com o painel aberto no navegador, mesmo em outra aba).' }));
   const textoStatus = h('p', { class: 'dica', 'aria-live': 'polite' });
-  const jaTinhaIndic = (lead.indicacoes || []).length >= L.TOTAL_INDICACOES;
+  const obrigIndic = L.obrigatoriasIndicacao(lead.produtoId);
   const itensInd = Array.from({ length: L.TOTAL_INDICACOES }, (_, i) => {
     const ex = (lead.indicacoes || [])[i] || {};
     return {
@@ -1189,7 +1189,7 @@ function abrirFicha(leadId, opcoes = {}) {
   const valorVenda = h('input', { type: 'text', inputmode: 'decimal', maxlength: '14', placeholder: '0,00', value: lead.valorVenda != null ? String(lead.valorVenda).replace('.', ',') : '' });
   const blocoVenda = h('div', {},
     h('div', { class: 'linha' }, campo('Data da venda', dataVenda), campo('Valor da venda em R$ (opcional)', valorVenda)),
-    h('div', { class: 'indic' }, h('b', { text: `Quem mais esse cliente indica? Informe ${L.TOTAL_INDICACOES} pessoas (nome e CPF).` }),
+    h('div', { class: 'indic' }, h('b', { text: obrigIndic === L.TOTAL_INDICACOES ? `Quem mais esse cliente indica? Informe ${L.TOTAL_INDICACOES} pessoas (nome e CPF).` : `Quem mais esse cliente indica? Informe pelo menos ${obrigIndic} pessoa (nome e CPF). Pode preencher até ${L.TOTAL_INDICACOES}.` }),
       h('p', { class: 'dica', text: 'Elas viram novos leads para você trabalhar.' }),
       itensInd.map((it) => h('div', { class: 'item' }, it.nome, it.cpf, it.tel, it.erro))));
   const erroGeral = h('div', { class: 'erro', hidden: true, role: 'alert' });
@@ -1226,15 +1226,17 @@ function abrirFicha(leadId, opcoes = {}) {
       if (!vv.ok) { erroGeral.textContent = 'Valor da venda inválido. Use números, como 1.500,00.'; erroGeral.hidden = false; return; }
       // só envia o valor quando há o que gravar (evita falha se as regras novas do Firebase ainda não foram publicadas)
       if (vv.valor !== null || lead.valorVenda != null) upd.valorVenda = vv.valor;
-      const v = L.validarIndicacoes(itensInd.map((it) => ({ nome: it.nome.value, cpf: it.cpf.value, telefone: it.tel.value })), lead.cpf);
+      const v = L.validarIndicacoes(itensInd.map((it) => ({ nome: it.nome.value, cpf: it.cpf.value, telefone: it.tel.value })), lead.cpf, obrigIndic);
       if (!v.ok) {
         v.erros.forEach((e, i) => { if (e) { itensInd[i].erro.textContent = e; itensInd[i].erro.hidden = false; } });
-        erroGeral.textContent = `Para fechar a venda, preencha as ${L.TOTAL_INDICACOES} indicações corretamente.`;
+        erroGeral.textContent = obrigIndic === L.TOTAL_INDICACOES ? `Para fechar a venda, preencha as ${L.TOTAL_INDICACOES} indicações corretamente.` : `Para fechar a venda, preencha pelo menos ${obrigIndic} indicação (nome e CPF) corretamente.`;
         erroGeral.hidden = false;
         return;
       }
       upd.indicacoes = v.itens;
-      if (!jaTinhaIndic) indicacoesNovas = v.itens;
+      // só viram lead as indicações preenchidas que ainda não estavam na venda
+      const novas = v.itens.filter((it) => it.cpf && !(lead.indicacoes || []).some((x) => x.cpf === it.cpf));
+      if (novas.length) indicacoesNovas = novas;
     }
     const entrada = { em: new Date().toISOString(), por: estado.me.nome, st: sel.status };
     if (upd.obs) entrada.obs = upd.obs.slice(0, 120);
@@ -1266,7 +1268,7 @@ function abrirFicha(leadId, opcoes = {}) {
       if (opcoes.fila) setTimeout(() => proximoCliente(lead.id), 300);
       if (sel.status === 'venda' && lead.status !== 'venda') celebrarVenda(); // só na virada para Vendido, não ao editar uma venda que já estava fechada
       if (!indicacoesNovas) aviso('Lead atualizado.');
-      else if (!jaExistiam) aviso('Venda registrada. As 3 indicações viraram novos leads.');
+      else if (!jaExistiam) aviso(`Venda registrada. ${indicacoesNovas.length === 1 ? 'A indicação virou novo lead' : `As ${indicacoesNovas.length} indicações viraram novos leads`}.`);
       else aviso(`Venda registrada. ${criadas} indicação(ões) viraram leads; ${jaExistiam} já estava(m) na base e não foi(ram) duplicada(s).`);
     } catch (e) {
       console.error('salvar lead', e?.code || e);

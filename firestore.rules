@@ -26,6 +26,8 @@ service cloud.firestore {
         || (ehSupervisor() && alvo.role == 'consultor' && alvo.lojaId == eu().lojaId);
     }
 
+    function indicValida(x) { return x.nome is string && x.cpf is string && x.cpf.matches('^[0-9]{11}$'); }
+    function indicVazia(x) { return x.nome == '' && x.cpf == ''; }
     function setupFeito() { return exists(/databases/$(database)/documents/config/setup); }
     function setupFeitoDepois() { return existsAfter(/databases/$(database)/documents/config/setup); }
 
@@ -157,12 +159,13 @@ service cloud.firestore {
             // valor da venda (opcional): vazio ou número entre 0 e 100 milhões
             && (!('valorVenda' in request.resource.data) || request.resource.data.valorVenda == null
                 || (request.resource.data.valorVenda is number && request.resource.data.valorVenda >= 0 && request.resource.data.valorVenda < 100000000))
-            // venda fechada só com as 3 indicações (nome e CPF) preenchidas
+            // venda fechada só com as indicações preenchidas (nome e CPF): CLT exige a 1ª e as outras podem ficar em branco;
+            // os demais produtos exigem as 3
             && (request.resource.data.status != 'venda'
                 || (request.resource.data.indicacoes.size() >= 3
-                    && request.resource.data.indicacoes[0].nome is string && request.resource.data.indicacoes[0].cpf.matches('^[0-9]{11}$')
-                    && request.resource.data.indicacoes[1].nome is string && request.resource.data.indicacoes[1].cpf.matches('^[0-9]{11}$')
-                    && request.resource.data.indicacoes[2].nome is string && request.resource.data.indicacoes[2].cpf.matches('^[0-9]{11}$'))));
+                    && indicValida(request.resource.data.indicacoes[0])
+                    && (indicValida(request.resource.data.indicacoes[1]) || (resource.data.produtoId == 'clt' && indicVazia(request.resource.data.indicacoes[1])))
+                    && (indicValida(request.resource.data.indicacoes[2]) || (resource.data.produtoId == 'clt' && indicVazia(request.resource.data.indicacoes[2]))))));
 
       allow delete: if ehAdmin();
     }

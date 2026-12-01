@@ -15,7 +15,7 @@ export const STATUS = [
   { id: 'retornar', nome: 'Retorno agendado', desc: 'O cliente pediu para conversar em outro dia ou horário (ligação ou WhatsApp). Marque o dia e a hora.' },
   { id: 'proposta', nome: 'Proposta enviada', desc: 'Você já mandou a simulação e espera a resposta do cliente.' },
   { id: 'aguardando', nome: 'Aguardando documentos', desc: 'O cliente aceitou e falta enviar documento, assinatura ou link.' },
-  { id: 'venda', nome: 'Vendido', desc: 'Venda concluída. Exige a data da venda e as 3 indicações.' },
+  { id: 'venda', nome: 'Vendido', desc: 'Venda concluída. Exige a data da venda e as indicações (no CLT, ao menos 1).' },
   { id: 'perdido', nome: 'Perdido', desc: 'O cliente não vai fechar. Informe o motivo.' },
 ];
 
@@ -747,7 +747,11 @@ export function fatiarDistribuicao(leadsPorProduto, plano, ordemAlvos) {
 }
 
 // ---------- indicações ----------
-export function validarIndicacoes(lista, cpfCliente) {
+// obrigatorias: quantas indicações precisam estar preenchidas (CLT: 1; os outros produtos: todas).
+// As demais podem ficar totalmente em branco; se começar a preencher uma, ela precisa estar completa.
+export const INDICACOES_OBRIGATORIAS_CLT = 1;
+export const obrigatoriasIndicacao = (produtoId) => (produtoId === 'clt' ? INDICACOES_OBRIGATORIAS_CLT : TOTAL_INDICACOES);
+export function validarIndicacoes(lista, cpfCliente, obrigatorias = TOTAL_INDICACOES) {
   const erros = [];
   const itens = [];
   const cpfs = new Set([cpfCliente]);
@@ -757,6 +761,7 @@ export function validarIndicacoes(lista, cpfCliente) {
     const cpf = normalizarCpf(it.cpf);
     const telBruto = soDigitos(it.telefone);
     const telefone = normalizarTelefone(it.telefone);
+    if (i >= obrigatorias && !nome && !soDigitos(it.cpf) && !telBruto) { erros.push(null); itens.push({ nome: '', cpf: '', telefone: '' }); continue; }
     let erro = null;
     if (nome.length < 2) erro = 'Informe o nome.';
     else if (!cpfValido(cpf)) erro = 'CPF inválido.';
