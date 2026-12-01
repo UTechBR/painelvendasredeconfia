@@ -46,6 +46,10 @@ service cloud.firestore {
       allow read: if ativo();
       allow write: if ehAdmin();
     }
+    // memória leve de CPFs de leads apagados (30 dias): só o admin mexe
+    match /cpfsAntigos/{id} {
+      allow read, write: if ehAdmin();
+    }
     match /lotes/{id} {
       allow read: if ehAdmin() || ehDiretor();
       allow write: if ehAdmin();
@@ -149,7 +153,10 @@ service cloud.firestore {
         || (((ehSupervisor() && resource.data.lojaId == eu().lojaId)
              || (ehConsultor() && resource.data.consultorId == eu().id && resource.data.status != 'venda'))
             && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['status', 'motivo', 'obs', 'vendaEm', 'retornarEm', 'retornarHora', 'indicacoes', 'atualizadoEm', 'hist'])
+                 .hasOnly(['status', 'motivo', 'obs', 'vendaEm', 'valorVenda', 'retornarEm', 'retornarHora', 'indicacoes', 'atualizadoEm', 'hist'])
+            // valor da venda (opcional): vazio ou número entre 0 e 100 milhões
+            && (!('valorVenda' in request.resource.data) || request.resource.data.valorVenda == null
+                || (request.resource.data.valorVenda is number && request.resource.data.valorVenda >= 0 && request.resource.data.valorVenda < 100000000))
             // venda fechada só com as 3 indicações (nome e CPF) preenchidas
             && (request.resource.data.status != 'venda'
                 || (request.resource.data.indicacoes.size() >= 3
@@ -157,6 +164,19 @@ service cloud.firestore {
                     && request.resource.data.indicacoes[1].nome is string && request.resource.data.indicacoes[1].cpf.matches('^[0-9]{11}$')
                     && request.resource.data.indicacoes[2].nome is string && request.resource.data.indicacoes[2].cpf.matches('^[0-9]{11}$'))));
 
+      allow delete: if ehAdmin();
+    }
+
+    // ---------- cobranças de distribuição ----------
+    // Coordenador e admin cobram a loja (um documento por loja, o id é o da loja).
+    // O supervisor lê só a cobrança da própria loja e só pode marcar que já viu.
+    match /cobrancas/{lojaId} {
+      allow read: if ehAdmin() || ehDiretor()
+        || (ehSupervisor() && resource.data.lojaId == eu().lojaId);
+      allow create, update: if (ehAdmin() || ehDiretor())
+        && request.resource.data.lojaId == lojaId;
+      allow update: if ehSupervisor() && resource.data.lojaId == eu().lojaId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['visto']);
       allow delete: if ehAdmin();
     }
 

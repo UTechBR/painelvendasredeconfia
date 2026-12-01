@@ -159,7 +159,7 @@ export function detectarColunas(cabecalho) {
     const b = n.findIndex((c) => reTel.test(c));
     if (a >= 0 && b >= 0) { ddd = a; tel = b; usados.add(a); usados.add(b); break; }
   }
-  if (tel < 0) tel = achar(/^(telefone|celular|fone|fone ?1|whatsapp|telefone hot|telefone celular)$/, /(telefone|fone|celular|whats)/);
+  if (tel < 0) tel = achar(/^(telefone|celular|fone|fone ?1|whatsapp|telefone hot|telefone celular|contato)$/, /(telefone|fone|celular|whats)/);
   // segundo telefone (DDDCEL2 + CEL2), guardado na ficha como "Telefone 2"
   const ddd2 = achar(/^ddd ?cel ?2$/);
   const tel2 = achar(/^cel ?2$/);
@@ -298,6 +298,25 @@ function extrasLayoutNv(l, cabNorm) {
 // ---------- layout "fornecedor" (planilha de leads com Valor liberado, Margem, Garantia, Telefone 1..3) ----------
 export const ehLayoutFornecedor = (cabNorm) => cabNorm.includes('valor liberado') && cabNorm.includes('margem disponivel') && cabNorm.includes('inscricao do empregador');
 
+// ---------- layout "transferências" (ofertas já aprovadas, com Contato, Empresa destino, Valor liberado, Taxa) ----------
+export const ehLayoutTransferencia = (cabNorm) => cabNorm.includes('contato') && cabNorm.includes('empresa destino') && cabNorm.includes('valor liberado');
+
+function extrasLayoutTransferencia(l, cabNorm) {
+  const v = (k) => { const i = cabNorm.findIndex((c) => c === k || c.startsWith(`${k} (`)); return i < 0 ? '' : l[i]; };
+  const e = {};
+  const put = (rotulo, valor, formato) => { const x = formatarExtra(valor, formato); if (x) e[rotulo] = x; };
+  put('Valor do empréstimo', v('valor liberado'), 'dinheiro');
+  const prazo = limparTexto(v('prazo'));
+  if (/^\d+$/.test(prazo)) e['Prazo'] = `${prazo} parcelas`;
+  put('Parcela', v('valor da parcela'), 'dinheiro');
+  const taxa = limparTexto(v('taxa'));
+  if (taxa) e['Taxa'] = `${taxa}% a.m.`;
+  put('Margem disponível', v('margem'), 'dinheiro');
+  put('Banco da oferta', v('banco'));
+  put('Simulação em', v('data'));
+  return e;
+}
+
 function idadeDe(dataBr) {
   const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(dataBr || '');
   if (!m) return '';
@@ -416,7 +435,7 @@ export function unirComRetornoNv(linhasForn, linhasNv) {
 
 // Como a ficha agrupa os campos guardados em lead.extras (o que não estiver aqui vai para "Outras informações").
 export const GRUPOS_FICHA = [
-  { titulo: 'Oferta', chaves: ['Margem disponível', 'Elegível', 'Garantia', 'Alertas', 'Válido até'] },
+  { titulo: 'Oferta', chaves: ['Parcela', 'Taxa', 'Banco da oferta', 'Simulação em', 'Margem disponível', 'Elegível', 'Garantia', 'Alertas', 'Válido até'] },
   { titulo: 'Contato', chaves: ['Telefone 2', 'Telefone 3', 'Telefone (sem DDD)', 'Melhor horário para ligar', 'E-mail', 'E-mail 2', 'E-mail 3'] },
   { titulo: 'Perfil', chaves: ['Nome da mãe', 'Nascimento', 'Data de nascimento', 'Sexo', 'Renda estimada', 'Profissão provável', 'Fonte de renda', 'Faixa de renda', 'Classe econômica', 'Possui veículo', 'Possui imóvel'] },
   { titulo: 'Endereço', chaves: ['Endereço', 'Bairro', 'Cidade', 'CEP', 'Outro endereço'] },
@@ -491,8 +510,9 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
   // produto conhecido: guarda só as colunas úteis dele, com nome e formato amigáveis
   const colunasPerfil = perfil ? perfil.map(([chave, rotulo, formato]) => ({ idx: cabNorm.indexOf(chave), rotulo, formato })).filter((c) => c.idx >= 0 && c.idx !== col.nome && c.idx !== col.cpf && c.idx !== col.tel && c.idx !== col.ddd) : [];
   const layoutForn = ehLayoutFornecedor(cabNorm);
+  const layoutTransf = !layoutForn && ehLayoutTransferencia(cabNorm);
   const layoutNv = (layoutForn || !colunasPerfil.length) && ehLayoutNv(cabNorm);
-  const extrasUsados = layoutForn ? [] : colunasPerfil.length ? colunasPerfil : layoutNv ? [] : col.extras.slice(0, MAX_EXTRAS).map((idx) => ({ idx, rotulo: limparTexto(cab[idx]).slice(0, 40), formato: null }));
+  const extrasUsados = layoutForn || layoutTransf ? [] : colunasPerfil.length ? colunasPerfil : layoutNv ? [] : col.extras.slice(0, MAX_EXTRAS).map((idx) => ({ idx, rotulo: limparTexto(cab[idx]).slice(0, 40), formato: null }));
   const leads = [];
   const ignorados = [];
   const vistos = new Set();
@@ -544,7 +564,8 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
       const f = extrasLayoutFornecedor(l, cabNorm);
       Object.assign(extras, f, layoutNv ? extrasLayoutNv(l, cabNorm) : {});
       if (f['Valor do empréstimo']) extras['Valor do empréstimo'] = f['Valor do empréstimo'];
-    } else if (layoutNv) Object.assign(extras, extrasLayoutNv(l, cabNorm));
+    } else if (layoutTransf) Object.assign(extras, extrasLayoutTransferencia(l, cabNorm), layoutNv ? extrasLayoutNv(l, cabNorm) : {});
+    else if (layoutNv) Object.assign(extras, extrasLayoutNv(l, cabNorm));
     let telefone = '';
     if (layoutForn) {
       // o do Nova Vida (higienizado) vem primeiro; depois os telefones do fornecedor, sem repetir
@@ -593,7 +614,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
     porId.set(id, lead);
     resumo.validas++;
   }
-  return { atualizacoes, colunas: { nome: cab[col.nome], cpf: cab[col.cpf], tel: col.tel >= 0 ? (col.ddd >= 0 ? `${cab[col.ddd]} + ${cab[col.tel]}` : cab[col.tel]) : null, extras: layoutForn || layoutNv ? Object.keys(leads[0]?.extras || {}).length : extrasUsados.length }, leads, ignorados, resumo };
+  return { atualizacoes, colunas: { nome: cab[col.nome], cpf: cab[col.cpf], tel: col.tel >= 0 ? (col.ddd >= 0 ? `${cab[col.ddd]} + ${cab[col.tel]}` : cab[col.tel]) : null, extras: layoutForn || layoutTransf || layoutNv ? Object.keys(leads[0]?.extras || {}).length : extrasUsados.length }, leads, ignorados, resumo };
 }
 
 // ---------- estrutura (planilha de funcionários) ----------
