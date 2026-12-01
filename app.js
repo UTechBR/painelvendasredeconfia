@@ -180,7 +180,14 @@ const nomeUsuario = (id) => usuarioPorId(id)?.nome || (id ? id : '—');
 const supervisorDaLoja = (lojaId) => estado.usuarios.find((u) => u.role === 'supervisor' && u.lojaId === lojaId && u.ativo);
 const produtosAtivos = () => estado.produtos.filter((p) => p.ativo !== false);
 const lojasAtivas = () => estado.lojas.filter((l) => l.ativo !== false);
-const consultoresDaLoja = (lojaId) => estado.usuarios.filter((u) => u.role === 'consultor' && u.lojaId === lojaId && u.ativo);
+// quem pode receber leads na loja: os consultores e o próprio supervisor (que também vende)
+const consultoresDaLoja = (lojaId) => estado.usuarios.filter((u) => (u.role === 'consultor' || u.role === 'supervisor') && u.lojaId === lojaId && u.ativo);
+const nomeVendedor = (u) => (u.role === 'supervisor' ? `${u.nome} (supervisor)` : u.nome);
+// consultores ativos + supervisores que têm leads próprios (para filtros, ranking e relatório)
+function vendedoresAtivos(filtro = () => true) {
+  const comLeads = new Set(leadsLista().map((l) => l.consultorId).filter(Boolean));
+  return estado.usuarios.filter((u) => u.ativo && filtro(u) && (u.role === 'consultor' || (u.role === 'supervisor' && comLeads.has(u.id))));
+}
 const ehAdmin = () => estado.me?.role === 'admin';
 const ehDiretor = () => estado.me?.role === 'diretor';
 const ehSupervisor = () => estado.me?.role === 'supervisor';
@@ -747,7 +754,7 @@ const ABAS = {
 function abasDoPerfil() {
   if (ehAdmin()) return ['leads', 'distribuir', 'relatorio', 'ranking', 'roteiro', 'importar', 'equipe', 'cadastros'];
   if (ehDiretor()) return ['distribuir', 'relatorio', 'ranking', 'leads', 'roteiro', 'equipe'];
-  if (ehSupervisor()) return ['leads', 'distribuir', 'ranking', 'relatorio', 'roteiro', 'equipe'];
+  if (ehSupervisor()) return ['leads', 'painel', 'distribuir', 'ranking', 'relatorio', 'roteiro', 'equipe'];
   return ['painel', 'leads', 'roteiro'];
 }
 
@@ -947,10 +954,10 @@ function viewLeads() {
       lojasAtivas().map((l) => h('option', { value: l.id, text: l.nome, selected: f.loja === l.id })))));
   }
   if (!ehConsultor()) {
-    const consultores = estado.usuarios.filter((u) => u.role === 'consultor' && u.ativo && (!f.loja || f.loja === '_sem' || u.lojaId === f.loja));
+    const consultores = vendedoresAtivos((u) => !f.loja || f.loja === '_sem' || u.lojaId === f.loja);
     filtros.push(h('div', {}, h('label', { text: 'Consultor' }), h('select', { onchange: (e) => { f.consultor = e.target.value; renderConteudo(); } },
       h('option', { value: '', text: 'Todos' }), h('option', { value: '_sem', text: 'Sem consultor', selected: f.consultor === '_sem' }),
-      consultores.map((u) => h('option', { value: u.id, text: u.nome, selected: f.consultor === u.id })))));
+      consultores.map((u) => h('option', { value: u.id, text: nomeVendedor(u), selected: f.consultor === u.id })))));
   }
   const mudarData = (campo, valor) => { f[campo] = valor; f.limite = LINHAS_POR_PAGINA; renderConteudo(); };
   const periodo = (de, ate) => { f.de = de; f.ate = ate; f.limite = LINHAS_POR_PAGINA; renderConteudo(); };
@@ -1028,7 +1035,7 @@ async function marcarNaoAtendeu(l, botao) {
 // quem não atendeu há mais de 2 horas.
 function proximoCliente(excluirId) {
   const agora = Date.now();
-  const editaveis = leadsLista().filter((l) => l.id !== excluirId && L.podeEditarLead(estado.me, l) && !['venda', 'perdido'].includes(l.status));
+  const editaveis = leadsLista().filter((l) => l.id !== excluirId && L.podeEditarLead(estado.me, l) && (!ehSupervisor() || l.consultorId === estado.me.id) && !['venda', 'perdido'].includes(l.status));
   const vencido = editaveis.filter((l) => retornoMs(l) !== null && retornoMs(l) <= agora).sort((a, b) => retornoMs(a) - retornoMs(b))[0];
   const novos = editaveis.filter((l) => l.status === 'novo');
   const repetir = editaveis.filter((l) => l.status === 'semcontato' && agora - (l.atualizadoEm?.toMillis?.() ?? 0) > 2 * 3600000);
@@ -1368,7 +1375,7 @@ function blocoReatribuir(lead, fechar) {
   const opcoes = lojaId ? consultoresDaLoja(lojaId) : [];
   const sel = h('select', {},
     h('option', { value: '', text: 'Sem consultor (volta para a loja)' }),
-    opcoes.map((u) => h('option', { value: u.id, text: u.nome, selected: lead.consultorId === u.id })));
+    opcoes.map((u) => h('option', { value: u.id, text: nomeVendedor(u), selected: lead.consultorId === u.id })));
   const salvar = h('button', {
     class: 'btn sec peq', text: 'Mover',
     onclick: async () => {
@@ -1407,7 +1414,7 @@ function viewDistribuir() {
   const colunas = estado.produtos.filter((p) => disp[p.id]);
   const alvos = modo === 'lojas'
     ? lojasAtivas().map((l) => ({ id: l.id, nome: l.nome, sub: supervisorDaLoja(l.id)?.nome || 'sem supervisor' }))
-    : consultoresDaLoja(lojaAlvo).map((u) => ({ id: u.id, nome: u.nome, sub: '' }));
+    : consultoresDaLoja(lojaAlvo).map((u) => ({ id: u.id, nome: nomeVendedor(u), sub: '' }));
 
   const quadro = verTudo() ? h('div', {}, ehAdmin() ? quadroGerente() : null, quadroPendencias()) : null;
   const topo = h('div', { class: 'cartao' });
@@ -1599,7 +1606,7 @@ function viewRelatorio() {
   }
 
   // por consultor
-  const consultores = verTudo() ? estado.usuarios.filter((u) => u.role === 'consultor' && u.ativo) : estado.usuarios.filter((u) => u.role === 'consultor' && u.ativo && u.lojaId === estado.me.lojaId);
+  const consultores = vendedoresAtivos((u) => verTudo() || u.lojaId === estado.me.lojaId);
   const mapaC = new Map(rel.consultores.map((c) => [c.id, c]));
   const linhasC = consultores.map((u) => ({ u, ...(mapaC.get(u.id) || { leads: 0, vendas: 0, conv: null, indic: { leads: 0, vendas: 0 } }) }))
     .sort((a, b) => (b.conv ?? -1) - (a.conv ?? -1) || b.leads - a.leads);
@@ -1610,7 +1617,7 @@ function viewRelatorio() {
   secoes.push(h('div', { class: 'cartao' }, h('h3', { text: 'Conversão por consultor' }),
     linhasC.length ? h('div', { class: 'tabela-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', { text: 'Consultor' }), verTudo() ? h('th', { text: 'Loja' }) : null, h('th', { class: 'num', text: 'Leads' }), h('th', { class: 'num', text: 'Vendas' }), h('th', { class: 'num', text: 'Conversão' }), h('th', { class: 'num', text: 'Indicações' }))),
-      h('tbody', {}, linhasC.map((c) => h('tr', {}, h('td', { text: c.u.nome }), verTudo() ? h('td', { text: nomeLoja(c.u.lojaId) }) : null,
+      h('tbody', {}, linhasC.map((c) => h('tr', {}, h('td', { text: nomeVendedor(c.u) }), verTudo() ? h('td', { text: nomeLoja(c.u.lojaId) }) : null,
         h('td', { class: 'num', text: c.leads }), h('td', { class: 'num', text: c.vendas }), h('td', { class: 'num' }, L.formatarPct(c.conv), barra(c.conv)), h('td', { class: 'num', text: indicTxt(c.indic) })))))) : h('p', { class: 'vazio', text: 'Nenhum consultor cadastrado.' })));
   return h('div', {}, secoes);
 }
@@ -1620,7 +1627,7 @@ function viewRanking() {
   const k = estado.rank;
   const modo = ehAdmin() ? k.modo : verTudo() ? 'lojas' : 'consultores';
   const desde = k.periodo === 'hoje' ? hoje() : k.periodo === 'mes' ? `${hoje().slice(0, 8)}01` : '';
-  const consultores = estado.usuarios.filter((u) => u.role === 'consultor' && u.ativo && (verTudo() || u.lojaId === estado.me.lojaId));
+  const consultores = vendedoresAtivos((u) => verTudo() || u.lojaId === estado.me.lojaId);
   const itens = modo === 'lojas' ? lojasAtivas().map((l) => l.id) : consultores.map((u) => u.id);
   const lista = L.montarRanking(leadsLista(), { chave: modo === 'lojas' ? 'lojaId' : 'consultorId', itens, produtoId: k.produto, desde });
   const nome = (id) => (modo === 'lojas' ? nomeLoja(id) : nomeUsuario(id));
