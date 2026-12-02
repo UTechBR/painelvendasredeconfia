@@ -27,7 +27,7 @@ const TAMANHO_LOTE_ESCRITA = 400;
 
 const estado = {
   me: null, bootstrap: false,
-  produtos: [], lojas: [], usuarios: [], lotes: [],
+  produtos: [], lojas: [], usuarios: [], lotes: [], plura: undefined,
   leadsMap: new Map(), leadsCache: null, leadsPronto: false,
   aba: 'leads',
   f: { ordem: '', status: '', produto: '', consultor: '', loja: '', busca: '', dataTipo: 'chegada', de: '', ate: '', limite: LINHAS_POR_PAGINA },
@@ -388,7 +388,7 @@ function encerrarDados() {
   estado.leadsMap = new Map();
   estado.leadsCache = null;
   estado.leadsPronto = false;
-  estado.produtos = []; estado.lojas = []; estado.usuarios = []; estado.lotes = []; estado.roteiros = [];
+  estado.produtos = []; estado.lojas = []; estado.usuarios = []; estado.lotes = []; estado.roteiros = []; estado.plura = undefined;
   estado.rot = { id: null, pagina: 1, busca: '', paginas: null, chave: '', carregando: false, erro: false };
 }
 
@@ -548,6 +548,8 @@ function iniciarDados() {
   } else if (ehSupervisor() && me.lojaId) {
     ouvir(query(collection(db, 'cobrancas'), where('lojaId', '==', me.lojaId)), (s) => { estado.cobranca = docsComId(s)[0] || null; atualizarCobranca(); }, true);
   }
+  // andamento da busca automática na Plura (silencioso: antes de ligar o robô o documento nem existe)
+  if (ehAdmin()) ouvir(doc(db, 'config', 'plura'), (s) => { estado.plura = s.exists() ? s.data() : null; agendarRender(); }, true);
   if (verTudo()) ouvir(collection(db, 'lotes'), (s) => { estado.lotes = docsComId(s).sort((a, b) => (a.id < b.id ? 1 : -1)); agendarRender(); });
   const leadsConsulta = verTudo() ? collection(db, 'leads')
     : ehSupervisor() ? query(collection(db, 'leads'), where('lojaId', '==', me.lojaId))
@@ -1918,6 +1920,22 @@ async function consultarNovaVida(cpfs, progresso) {
 }
 
 // ---------- IMPORTAR (admin) ----------
+// Situação da busca automática na Plura (o robô roda sozinho a cada 15 minutos).
+function cartaoPlura() {
+  const p = estado.plura;
+  if (p === undefined) return null;
+  if (p === null) return h('div', { class: 'cartao' }, h('h3', { text: 'Plura (busca automática)' }), h('p', { class: 'dica', text: 'Ainda não rodou. Quando o robô for ligado, a situação aparece aqui.' }));
+  const ms = p.ultimaExecucaoEm?.toMillis?.();
+  const min = ms ? Math.max(0, Math.round((Date.now() - ms) / 60000)) : null;
+  const quando = min === null ? '—' : min < 1 ? 'agora há pouco' : min < 60 ? `há ${min} min` : min < 1440 ? `há ${Math.floor(min / 60)} h` : `há ${Math.floor(min / 1440)} dia(s)`;
+  const parado = min !== null && min > 45;
+  return h('div', { class: 'cartao' }, h('h3', { text: 'Plura (busca automática)' }),
+    h('p', {}, `Última busca: ${quando}. ${p.ultimoResultado || ''}`),
+    p.ultimoErro ? h('div', { class: 'erro', role: 'alert', text: p.ultimoErro }) : null,
+    parado ? h('div', { class: 'erro', role: 'alert', text: 'O robô não busca há mais de 45 minutos. Confira o Worker painel-plura na Cloudflare.' }) : null,
+    h('p', { class: 'dica', text: `${p.importadosTotal || 0} leads trazidos da Plura até agora. Eles entram como CLT, origem "Plura".` }));
+}
+
 function viewImportar() {
   const produto = h('select', { required: true }, h('option', { value: '', text: 'Escolha…' }), produtosAtivos().map((p) => h('option', { value: p.id, text: p.nome })));
   const origem = h('input', { type: 'text', maxlength: '60', placeholder: 'Ex.: Base Saque Outubro, Campanha Instagram' });
@@ -2153,7 +2171,7 @@ function viewImportar() {
 
   estado.importarEmUso = false;
   [produto, origem, arquivo, arquivoNv, destino, atualizarExist].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
-  return h('div', {}, h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
+  return h('div', {}, cartaoPlura(), h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
     h('p', { class: 'dica', text: 'Suba a planilha do fornecedor (ou só os CPFs). Eu tiro os inválidos, os repetidos e quem já está na base, e te dou a lista de CPFs para o Nova Vida.' }),
     campo('Planilha do fornecedor ou lista de CPFs (.xlsx ou .csv)', arqCpfs), saidaCpfs),
   h('div', { class: 'cartao' }, h('h2', { text: 'Passo 2 · Importar leads' }),
@@ -2216,11 +2234,11 @@ async function alternarAtivo(u) {
 
 function abrirEditarUsuario(u) {
   const nome = h('input', { type: 'text', required: true, maxlength: '80', value: u.nome });
-  const role = h('select', {}, ['consultor', 'supervisor', 'diretor'].map((r) => h('option', { value: r, text: L.PAPEIS[r], selected: u.role === r })));
+  const role = h('select', {}, (u.role === 'integracao' ? ['integracao'] : ['consultor', 'supervisor', 'diretor']).map((r) => h('option', { value: r, text: L.PAPEIS[r], selected: u.role === r })));
   const loja = h('select', {}, lojasAtivas().map((l) => h('option', { value: l.id, text: l.nome, selected: u.lojaId === l.id })));
   const erro = h('div', { class: 'erro', hidden: true, role: 'alert' });
   const blocoLoja = h('div', {}, campo('Loja', loja));
-  blocoLoja.hidden = role.value === 'diretor';
+  blocoLoja.hidden = role.value === 'diretor' || role.value === 'integracao';
   role.addEventListener('change', () => { blocoLoja.hidden = role.value === 'diretor'; });
   const botao = h('button', { class: 'btn', text: 'Salvar' });
   let m;
@@ -2229,8 +2247,8 @@ function abrirEditarUsuario(u) {
     const n = L.tituloNome(nome.value);
     if (n.length < 2) { erro.textContent = 'Informe o nome.'; erro.hidden = false; return; }
     const novoRole = role.value;
-    const novaLoja = novoRole === 'diretor' ? null : loja.value;
-    if (novoRole !== 'diretor' && !novaLoja) { erro.textContent = 'Escolha a loja.'; erro.hidden = false; return; }
+    const novaLoja = novoRole === 'diretor' || novoRole === 'integracao' ? null : loja.value;
+    if (novoRole !== 'diretor' && novoRole !== 'integracao' && !novaLoja) { erro.textContent = 'Escolha a loja.'; erro.hidden = false; return; }
     const mudancas = {};
     if (n !== u.nome) mudancas.nome = n;
     if (novoRole !== u.role) mudancas.role = novoRole;
@@ -2264,12 +2282,13 @@ function abrirEditarUsuario(u) {
 
 function abrirNovoUsuario() {
   const nome = h('input', { type: 'text', required: true, maxlength: '80' });
-  const role = h('select', {}, ['consultor', 'supervisor', 'diretor'].map((r) => h('option', { value: r, text: L.PAPEIS[r] })));
+  const role = h('select', {}, ['consultor', 'supervisor', 'diretor', 'integracao'].map((r) => h('option', { value: r, text: L.PAPEIS[r] })));
   const loja = h('select', {}, lojasAtivas().map((l) => h('option', { value: l.id, text: l.nome })));
   const usuario = h('input', { type: 'text', maxlength: '40', autocapitalize: 'none' });
   const erro = h('div', { class: 'erro', hidden: true, role: 'alert' });
   const blocoLoja = h('div', {}, campo('Loja', loja));
-  role.addEventListener('change', () => { blocoLoja.hidden = role.value === 'diretor'; });
+  const semLoja = () => role.value === 'diretor' || role.value === 'integracao';
+  role.addEventListener('change', () => { blocoLoja.hidden = semLoja(); });
   nome.addEventListener('input', () => { if (!usuario.dataset.manual) usuario.value = L.gerarUsuario(nome.value, new Set(estado.usuarios.map((u) => u.usuario))); });
   usuario.addEventListener('input', () => { usuario.dataset.manual = '1'; });
   const botao = h('button', { class: 'btn', text: 'Cadastrar' });
@@ -2284,7 +2303,7 @@ function abrirNovoUsuario() {
     botao.disabled = true;
     const senha = L.gerarSenhaTemporaria(bytesAleatorios);
     try {
-      await criarConta({ nome: n, role: role.value, lojaId: role.value === 'diretor' ? null : loja.value, usuario: u, senha });
+      await criarConta({ nome: n, role: role.value, lojaId: semLoja() ? null : loja.value, usuario: u, senha });
       m.fechar();
       mostrarSenha('Usuário cadastrado', [{ nome: n, usuario: u, senha }]);
     } catch (e) {

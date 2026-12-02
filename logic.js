@@ -6,6 +6,7 @@ export const PAPEIS = {
   diretor: 'Coordenador',
   supervisor: 'Supervisor',
   consultor: 'Consultor',
+  integracao: 'Integração (robô Plura)',
 };
 
 export const STATUS = [
