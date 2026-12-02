@@ -31,7 +31,7 @@ const estado = {
   leadsMap: new Map(), leadsCache: null, leadsPronto: false,
   aba: 'leads',
   f: { ordem: '', status: '', produto: '', consultor: '', loja: '', busca: '', dataTipo: 'chegada', de: '', ate: '', limite: LINHAS_POR_PAGINA },
-  dist: { modo: 'lojas', loja: '', lote: '', plano: {} },
+  dist: { modo: 'lojas', loja: '', lote: '', fonte: '', plano: {} },
   rel: { produto: '', lote: '' },
   rank: { produto: '', periodo: 'mes', modo: 'lojas' },
   painel: { mes: '', status: '', limite: 25 }, abriuPainel: false,
@@ -1408,14 +1408,16 @@ function viewDistribuir() {
   const modo = ehDiretor() ? 'lojas' : ehSupervisor() ? 'consultores' : d.modo;
   const lojaAlvo = ehSupervisor() ? me.lojaId : (d.loja || lojasAtivas()[0]?.id || '');
   const reais = leadsLista().filter((l) => !l.indicacao);
+  // admin também pode redistribuir a fila de uma loja (leads de qualquer origem que ainda esperam consultor) para as outras lojas
+  const fonte = ehAdmin() && modo === 'lojas' && estado.lojas.some((l) => l.id === d.fonte) ? d.fonte : '';
   const pool = modo === 'lojas'
-    ? reais.filter((l) => !l.lojaId && (!d.lote || l.loteId === d.lote))
+    ? (fonte ? reais.filter((l) => l.lojaId === fonte && !l.consultorId && l.status === 'novo') : reais.filter((l) => !l.lojaId && (!d.lote || l.loteId === d.lote)))
     : reais.filter((l) => l.lojaId === lojaAlvo && !l.consultorId);
   const disp = {};
   pool.forEach((l) => { disp[l.produtoId] = (disp[l.produtoId] || 0) + 1; });
   const colunas = estado.produtos.filter((p) => disp[p.id]);
   const alvos = modo === 'lojas'
-    ? lojasAtivas().map((l) => ({ id: l.id, nome: l.nome, sub: supervisorDaLoja(l.id)?.nome || 'sem supervisor' }))
+    ? lojasAtivas().filter((l) => l.id !== fonte).map((l) => ({ id: l.id, nome: l.nome, sub: supervisorDaLoja(l.id)?.nome || 'sem supervisor' }))
     : consultoresDaLoja(lojaAlvo).map((u) => ({ id: u.id, nome: nomeVendedor(u), sub: '' }));
 
   const quadro = verTudo() ? h('div', {}, ehAdmin() ? quadroGerente() : null, quadroPendencias()) : null;
@@ -1429,7 +1431,12 @@ function viewDistribuir() {
     controles.push(h('div', {}, h('label', { text: 'Loja' }), h('select', { onchange: (e) => { d.loja = e.target.value; d.plano = {}; renderConteudo(); } },
       lojasAtivas().map((l) => h('option', { value: l.id, text: l.nome, selected: l.id === lojaAlvo })))));
   }
-  if (modo === 'lojas') {
+  if (modo === 'lojas' && ehAdmin()) {
+    controles.push(h('div', {}, h('label', { text: 'De onde vêm os leads' }), h('select', { onchange: (e) => { d.fonte = e.target.value; d.plano = {}; renderConteudo(); } },
+      h('option', { value: '', text: 'Base geral (ainda sem loja)', selected: !fonte }),
+      estado.lojas.map((l) => h('option', { value: l.id, text: `Fila da loja ${l.nome} (aguardando consultor)`, selected: l.id === fonte })))));
+  }
+  if (modo === 'lojas' && !fonte) {
     controles.push(h('div', {}, h('label', { text: 'Lote (opcional)' }), h('select', { onchange: (e) => { d.lote = e.target.value; d.plano = {}; renderConteudo(); } },
       h('option', { value: '', text: 'Todos os lotes' }), estado.lotes.map((l) => h('option', { value: l.id, text: l.nome, selected: d.lote === l.id })))));
   }
@@ -1507,7 +1514,7 @@ function viewDistribuir() {
     if (!(await confirmar('Confirmar envio', `Enviar ${lista.length} leads para ${destino}?`, 'Enviar'))) return;
     botaoEnviar.disabled = true;
     try {
-      const ops = lista.map((x) => [doc(db, 'leads', x.leadId), modo === 'lojas' ? { lojaId: x.alvoId, enviadoEm: serverTimestamp() } : { consultorId: x.alvoId, atribuidoEm: serverTimestamp() }, 'update']);
+      const ops = lista.map((x) => [doc(db, 'leads', x.leadId), modo === 'lojas' ? { lojaId: x.alvoId, enviadoEm: serverTimestamp(), ...(fonte ? { lojasPassadas: [] } : {}) } : { consultorId: x.alvoId, atribuidoEm: serverTimestamp() }, 'update']);
       await gravarEmLotes(ops);
       d.plano = {};
       aviso(`${lista.length} leads enviados.`);
