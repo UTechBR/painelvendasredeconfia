@@ -132,8 +132,9 @@ service cloud.firestore {
         || (ehSupervisor() && resource.data.lojaId == eu().lojaId)
         || (ehConsultor() && resource.data.consultorId == eu().id);
 
-      // o robô da Plura só confere se o CPF já está na base (consulta por id, nunca listagem)
+      // o robô confere se o CPF já está na base (consulta por id) e lista só os leads sem consultor de uma loja (para repassar os parados)
       allow get: if ehIntegracao();
+      allow list: if ehIntegracao() && resource.data.consultorId == null;
 
       // Importação (admin), leads da Plura (robô) e leads de indicação gerados numa venda fechada.
       allow create: if ehAdmin()
@@ -173,6 +174,16 @@ service cloud.firestore {
         // Supervisor reparte os leads da própria loja entre os consultores.
         || (ehSupervisor() && resource.data.lojaId == eu().lojaId
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['consultorId', 'atribuidoEm']))
+
+        // Robô repassa para outra loja o lead que ficou parado na loja (sem consultor) por mais de 10 min; nunca mexe em lead já com consultor.
+        || (ehIntegracao()
+            && resource.data.consultorId == null
+            && resource.data.status == 'novo'
+            && resource.data.lojaId is string
+            && resource.data.get('indicacao', false) == false
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lojaId', 'enviadoEm', 'lojasPassadas'])
+            && request.resource.data.lojaId is string
+            && request.resource.data.lojaId != resource.data.lojaId)
 
         // Supervisor e consultor trabalham o lead (status, observação, venda).
         || (((ehSupervisor() && resource.data.lojaId == eu().lojaId)
