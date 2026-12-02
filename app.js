@@ -1936,6 +1936,58 @@ function cartaoPlura() {
     h('p', { class: 'dica', text: `${p.importadosTotal || 0} leads trazidos da Plura até agora. Eles entram como CLT, origem "Plura".` }));
 }
 
+// Limpa a fila de uma loja: o que é da Plura passa para outra loja, o resto é apagado (só admin).
+function cartaoLimparFila() {
+  if (!ehAdmin()) return null;
+  const achar = (re) => estado.lojas.find((l) => re.test(L.slug(l.nome)))?.id || '';
+  const sel = (rotulo, valor) => {
+    const s = h('select', {}, h('option', { value: '', text: 'Escolha…' }), estado.lojas.map((l) => h('option', { value: l.id, text: l.nome, selected: l.id === valor })));
+    return { s, c: campo(rotulo, s) };
+  };
+  const de = sel('Loja que será esvaziada', achar(/para-de-minas/));
+  const para = sel('Leads da Plura vão para', achar(/araguari/));
+  const resumo = h('p', {});
+  const botao = h('button', { class: 'btn perigo', text: 'Limpar fila' });
+  const fila = () => leadsLista().filter((l) => !l.indicacao && l.lojaId === de.s.value && !l.consultorId);
+  const atualizar = () => {
+    const f = fila();
+    const plura = f.filter((l) => l.origem === 'Plura').length;
+    resumo.textContent = de.s.value ? `Aguardando distribuição nessa loja: ${f.length}. Da Plura (passam para a outra loja): ${plura}. Outros (serão apagados): ${f.length - plura}.` : '';
+    botao.disabled = !de.s.value || !para.s.value || de.s.value === para.s.value || !f.length;
+  };
+  de.s.addEventListener('change', atualizar);
+  para.s.addEventListener('change', atualizar);
+  botao.addEventListener('click', async () => {
+    const f = fila();
+    const mover = f.filter((l) => l.origem === 'Plura');
+    const apagar = f.filter((l) => l.origem !== 'Plura');
+    const nomeDe = estado.lojas.find((l) => l.id === de.s.value)?.nome;
+    const nomePara = estado.lojas.find((l) => l.id === para.s.value)?.nome;
+    const texto = `Em ${nomeDe}: ${mover.length} leads da Plura passam para ${nomePara} e ${apagar.length} leads de outras origens serão apagados. Quem já está com consultor não é mexido. Apagar não pode ser desfeito.`;
+    const ok = apagar.length ? await confirmarDigitando('Limpar fila da loja', texto, 'EXCLUIR') : await confirmar('Limpar fila da loja', texto, 'Passar leads');
+    if (!ok) return;
+    botao.disabled = true;
+    try {
+      await gravarEmLotes(mover.map((l) => [doc(db, 'leads', l.id), { lojaId: para.s.value, enviadoEm: serverTimestamp() }, 'update']));
+      const refs = apagar.map((l) => doc(db, 'leads', l.id));
+      for (let i = 0; i < refs.length; i += TAMANHO_LOTE_ESCRITA) {
+        const b = writeBatch(db);
+        refs.slice(i, i + TAMANHO_LOTE_ESCRITA).forEach((r) => b.delete(r));
+        await b.commit();
+      }
+      aviso(`Pronto: ${mover.length} passaram para ${nomePara} e ${apagar.length} foram apagados.`);
+    } catch (e) {
+      console.error('limpar fila', e?.code || e);
+      aviso('Parou no meio. Tente de novo: o que já foi feito continua feito.', 'erro');
+    }
+    atualizar();
+  });
+  atualizar();
+  return h('div', { class: 'cartao' }, h('h3', { text: 'Limpar fila de uma loja' }),
+    h('p', { class: 'dica', text: 'Só mexe em lead que está aguardando distribuição na loja (sem consultor). Leads da Plura passam para a loja escolhida; os de outras origens são apagados.' }),
+    h('div', { class: 'linha' }, de.c, para.c), resumo, h('div', { class: 'acoes' }, botao));
+}
+
 function viewImportar() {
   const produto = h('select', { required: true }, h('option', { value: '', text: 'Escolha…' }), produtosAtivos().map((p) => h('option', { value: p.id, text: p.nome })));
   const origem = h('input', { type: 'text', maxlength: '60', placeholder: 'Ex.: Base Saque Outubro, Campanha Instagram' });
@@ -2171,7 +2223,7 @@ function viewImportar() {
 
   estado.importarEmUso = false;
   [produto, origem, arquivo, arquivoNv, destino, atualizarExist].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
-  return h('div', {}, cartaoPlura(), h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
+  return h('div', {}, cartaoPlura(), cartaoLimparFila(), h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
     h('p', { class: 'dica', text: 'Suba a planilha do fornecedor (ou só os CPFs). Eu tiro os inválidos, os repetidos e quem já está na base, e te dou a lista de CPFs para o Nova Vida.' }),
     campo('Planilha do fornecedor ou lista de CPFs (.xlsx ou .csv)', arqCpfs), saidaCpfs),
   h('div', { class: 'cartao' }, h('h2', { text: 'Passo 2 · Importar leads' }),
