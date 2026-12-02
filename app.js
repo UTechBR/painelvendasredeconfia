@@ -1995,6 +1995,72 @@ function cartaoLimparFila() {
     h('div', { class: 'linha' }, de.c, para.c), resumo, h('div', { class: 'acoes' }, botao));
 }
 
+// Cadastro manual de leads (só admin): digita CPF, nome e telefone e escolhe a loja que recebe.
+function cartaoLeadsManuais() {
+  if (!ehAdmin()) return null;
+  const produto = h('select', {}, produtosAtivos().map((p) => h('option', { value: p.id, text: p.nome, selected: p.nome.toLowerCase() === 'clt' })));
+  const origem = h('input', { type: 'text', maxlength: '60', value: 'Manual' });
+  const loja = h('select', {}, h('option', { value: '', text: 'Sem loja (fica na base geral)' }), lojasAtivas().map((l) => h('option', { value: l.id, text: l.nome })));
+  const texto = h('textarea', { rows: '5', placeholder: 'Um lead por linha: CPF; Nome; Telefone\nEx.: 123.456.789-09; Maria da Silva; (31) 99999-0000' });
+  const saida = h('div', {});
+  const botao = h('button', { class: 'btn', text: 'Cadastrar leads' });
+  [produto, origem, loja, texto].forEach((el) => el.addEventListener(el === texto || el === origem ? 'input' : 'change', () => { estado.importarEmUso = true; }));
+  botao.addEventListener('click', async () => {
+    limpar(saida);
+    if (!estado.leadsPronto) { aviso('Aguarde: carregando os leads existentes.', 'erro'); return; }
+    const org = L.limparTexto(origem.value).slice(0, 60);
+    if (!org) { aviso('Informe a origem dos leads.', 'erro'); return; }
+    const existentes = new Set(leadsLista().filter((l) => !l.indicacao).map((l) => L.idLead(l.produtoId, l.cpf)));
+    const problemas = [];
+    const novos = [];
+    const vistos = new Set();
+    texto.value.split(/\r?\n/).forEach((linha, i) => {
+      if (!linha.trim()) return;
+      const [cpfBruto, nomeBruto, telBruto = ''] = linha.split(/[;\t]/).map((x) => x.trim());
+      const cpf = L.normalizarCpf(cpfBruto);
+      const nome = L.limparTexto(nomeBruto || '').slice(0, 120);
+      const rot = `Linha ${i + 1}`;
+      if (!L.cpfValido(cpf)) { problemas.push(`${rot}: CPF inválido`); return; }
+      if (nome.length < 2) { problemas.push(`${rot}: falta o nome`); return; }
+      const id = L.idLead(produto.value, cpf);
+      if (vistos.has(id)) { problemas.push(`${rot}: CPF repetido na lista`); return; }
+      if (existentes.has(id)) { problemas.push(`${rot}: esse CPF já está na base nesse produto`); return; }
+      vistos.add(id);
+      const telefone = L.normalizarTelefone(telBruto);
+      const extras = {};
+      if (telBruto && !telefone) extras['Telefone (sem DDD)'] = telBruto.slice(0, 20);
+      novos.push({ id, cpf, nome, telefone, extras });
+    });
+    if (problemas.length) saida.append(h('div', { class: 'erro', role: 'alert' }, h('div', { text: 'Corrija e tente de novo (nada foi cadastrado):' }), h('ul', {}, problemas.slice(0, 20).map((x) => h('li', { text: x })))));
+    if (problemas.length || !novos.length) { if (!novos.length && !problemas.length) aviso('Digite pelo menos um lead.', 'erro'); return; }
+    const nomeLoja = loja.value ? estado.lojas.find((l) => l.id === loja.value)?.nome : '';
+    if (!(await confirmar('Cadastrar leads', `Cadastrar ${novos.length} lead(s) ${nomeLoja ? `direto na loja ${nomeLoja}` : 'na base geral, sem loja'}?`, 'Cadastrar'))) return;
+    botao.disabled = true;
+    try {
+      const loteId = `m${Date.now().toString(36)}`;
+      const ops = [[doc(db, 'lotes', loteId), { nome: `${nomeProduto(produto.value)} · ${org} · ${agoraBr()}`, produtoId: produto.value, origem: org, total: novos.length, criadoEm: serverTimestamp(), criadoPor: estado.me.nome }, 'set']];
+      novos.forEach((l, i) => ops.push([doc(db, 'leads', l.id), {
+        nome: l.nome, cpf: l.cpf, telefone: l.telefone, produtoId: produto.value, loteId, origem: org, extras: l.extras, ord: i,
+        lojaId: loja.value || null, ...(loja.value ? { enviadoEm: serverTimestamp() } : {}), consultorId: null, status: 'novo', motivo: '', obs: '', vendaEm: '', indicacoes: [], indicacao: false, indicadoPor: '', indicadoDe: '',
+        criadoEm: serverTimestamp(), hist: [],
+      }, 'set']));
+      await gravarEmLotes(ops);
+      texto.value = '';
+      estado.importarEmUso = false;
+      aviso(`${novos.length} lead(s) cadastrado(s)${nomeLoja ? ` na loja ${nomeLoja}` : ''}.`);
+    } catch (e) {
+      console.error('lead manual', e?.code || e);
+      aviso('Não consegui cadastrar. Confira a conexão e tente de novo.', 'erro');
+    }
+    botao.disabled = false;
+  });
+  return h('div', { class: 'cartao' }, h('h3', { text: 'Cadastrar leads manualmente' }),
+    h('p', { class: 'dica', text: 'Para quando o lead não vem de planilha. Funciona também para trazer de volta um cliente que fechou venda e foi apagado pela limpeza.' }),
+    h('div', { class: 'linha' }, campo('Produto', produto), campo('Origem', origem), campo('Enviar para a loja', loja)),
+    campo('Leads (CPF; Nome; Telefone)', texto, 'Um por linha. O telefone é opcional.'),
+    saida, h('div', { class: 'acoes' }, botao));
+}
+
 function viewImportar() {
   const produto = h('select', { required: true }, h('option', { value: '', text: 'Escolha…' }), produtosAtivos().map((p) => h('option', { value: p.id, text: p.nome })));
   const origem = h('input', { type: 'text', maxlength: '60', placeholder: 'Ex.: Base Saque Outubro, Campanha Instagram' });
@@ -2232,7 +2298,7 @@ function viewImportar() {
 
   estado.importarEmUso = false;
   [produto, origem, arquivo, arquivoNv, destino, atualizarExist, liberarApagados].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
-  return h('div', {}, cartaoPlura(), cartaoLimparFila(), h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
+  return h('div', {}, cartaoPlura(), cartaoLimparFila(), cartaoLeadsManuais(), h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
     h('p', { class: 'dica', text: 'Suba a planilha do fornecedor (ou só os CPFs). Eu tiro os inválidos, os repetidos e quem já está na base, e te dou a lista de CPFs para o Nova Vida.' }),
     campo('Planilha do fornecedor ou lista de CPFs (.xlsx ou .csv)', arqCpfs), saidaCpfs),
   h('div', { class: 'cartao' }, h('h2', { text: 'Passo 2 · Importar leads' }),
