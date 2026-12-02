@@ -2000,6 +2000,7 @@ function viewImportar() {
   const origem = h('input', { type: 'text', maxlength: '60', placeholder: 'Ex.: Base Saque Outubro, Campanha Instagram' });
   const arquivo = h('input', { type: 'file', accept: '.xlsx,.csv,.txt' });
   const atualizarExist = h('input', { type: 'checkbox', id: 'atualizar-existentes' });
+  const liberarApagados = h('input', { type: 'checkbox', id: 'liberar-apagados' });
   const higienizarNv = h('input', { type: 'checkbox', id: 'higienizar-nv' });
   const arquivoNv = h('input', { type: 'file', accept: '.xlsx,.csv,.txt' });
   const destino = h('select', {},
@@ -2024,7 +2025,7 @@ function viewImportar() {
     if (!produto.value || org.length < 2 || !arq) { limpar(saida); preparado = null; ultimaAssinatura = ''; return; }
     // evita refazer a leitura (e apagar o botão) quando nada mudou, p.ex. ao sair de um campo
     const arqNv = arquivoNv.files[0];
-    const assinatura = `${produto.value}|${org}|${arq.name}|${arq.size}|${arq.lastModified}|${arqNv ? `${arqNv.name}|${arqNv.size}|${arqNv.lastModified}` : ''}|${atualizarExist.checked}`;
+    const assinatura = `${produto.value}|${org}|${arq.name}|${arq.size}|${arq.lastModified}|${arqNv ? `${arqNv.name}|${arqNv.size}|${arqNv.lastModified}` : ''}|${atualizarExist.checked}|${liberarApagados.checked}`;
     if (assinatura === ultimaAssinatura) return;
     ultimaAssinatura = assinatura;
     if (!estado.leadsPronto) { limpar(saida); saida.append(carregandoLogo('Aguarde: carregando os leads existentes…')); ultimaAssinatura = ''; return; }
@@ -2047,7 +2048,8 @@ function viewImportar() {
         const k = L.idLead(l.produtoId, l.cpf);
         if (!(ultimaEntrada.get(k) >= ms)) ultimaEntrada.set(k, ms);
       }
-      const semDocumento = mesclarMemoria(ultimaEntrada, await carregarMemoriaCpfs());
+      // com "liberar apagados" o bloqueio de 30 dias da memória de CPFs apagados não vale (só vale quem ainda tem lead na base)
+      const semDocumento = liberarApagados.checked ? new Set() : mesclarMemoria(ultimaEntrada, await carregarMemoriaCpfs());
       const loteId = `l${Date.now().toString(36)}`;
       // lead mais recente de cada CPF nesse produto (é ele que recebe a atualização)
       const ultimoIdPorBase = new Map();
@@ -2229,7 +2231,7 @@ function viewImportar() {
   produto.addEventListener('change', analisarCpfs);
 
   estado.importarEmUso = false;
-  [produto, origem, arquivo, arquivoNv, destino, atualizarExist].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
+  [produto, origem, arquivo, arquivoNv, destino, atualizarExist, liberarApagados].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
   return h('div', {}, cartaoPlura(), cartaoLimparFila(), h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
     h('p', { class: 'dica', text: 'Suba a planilha do fornecedor (ou só os CPFs). Eu tiro os inválidos, os repetidos e quem já está na base, e te dou a lista de CPFs para o Nova Vida.' }),
     campo('Planilha do fornecedor ou lista de CPFs (.xlsx ou .csv)', arqCpfs), saidaCpfs),
@@ -2238,6 +2240,7 @@ function viewImportar() {
     h('div', { class: 'linha' }, campo('Produto', produto), campo('De onde vieram esses leads?', origem, 'Obrigatório. Aparece em cada lead.'), campo('Planilha do fornecedor (.xlsx ou .csv)', arquivo), campo('Retorno do Nova Vida (opcional)', arquivoNv, 'Junto, os dados do Nova Vida entram na ficha e o valor do empréstimo continua o do fornecedor.')),
     nvApi ? h('div', { class: 'linha' }, h('label', { class: 'check' }, higienizarNv, ` Higienizar no Nova Vida ao importar (R$ ${CUSTO_NV.toFixed(2).replace('.', ',')} por CPF; pergunta antes de cobrar)`)) : null,
     h('div', { class: 'linha' }, h('label', { class: 'check' }, atualizarExist, ' Atualizar os dados de quem já está na base (mantém status, observação e consultor)')),
+    ehAdmin() ? h('div', { class: 'linha' }, h('label', { class: 'check' }, liberarApagados, ' Reimportar CPFs que foram apagados pela limpeza (ignora o bloqueio de 30 dias). O lead volta como novo e é apagado de novo em 48 h se não virar venda.')) : null,
     h('div', { class: 'linha' }, campo('Para onde vão esses leads?', destino, 'CLT do Vende Aí (simulação BMG aprovada) vai direto para o supervisor distribuir aos consultores.'))), saida, listaLotes);
 }
 
