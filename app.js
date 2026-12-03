@@ -921,6 +921,37 @@ function leadsFiltrados(ignorarStatus = false) {
   });
 }
 
+// Admin: quantos leads foram importados em cada dia (soma dos lotes; não muda quando a limpeza apaga leads antigos).
+function cartaoImportadosPorDia() {
+  const f = estado.f;
+  const dias = new Map();
+  estado.lotes.forEach((lt) => {
+    const ms = typeof lt.criadoEm?.toMillis === 'function' ? lt.criadoEm.toMillis() : Date.now();
+    const dia = L.diaLocal(ms);
+    const d = dias.get(dia) || { total: 0, origens: new Map() };
+    const n = Number(lt.total) || 0;
+    d.total += n;
+    const o = lt.origem || 'Sem origem';
+    d.origens.set(o, (d.origens.get(o) || 0) + n);
+    dias.set(dia, d);
+  });
+  const hojeIso = hoje();
+  const corte = L.diaLocal(Date.now() - 13 * 86400000);
+  const lista = [...dias.entries()].filter(([dia]) => dia >= corte && dia !== hojeIso).sort((a, b) => (a[0] < b[0] ? 1 : -1));
+  const linhas = [[hojeIso, dias.get(hojeIso) || { total: 0, origens: new Map() }], ...lista];
+  const totalPeriodo = linhas.reduce((s, [, d]) => s + d.total, 0);
+  const ver = (dia) => { f.dataTipo = 'chegada'; f.de = dia; f.ate = dia; f.limite = LINHAS_POR_PAGINA; renderConteudo(); };
+  return h('div', { class: 'cartao' }, h('h3', { text: 'Importados por dia (últimos 14 dias)' }),
+    h('div', { class: 'tabela-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, h('th', { text: 'Dia' }), h('th', { class: 'num', text: 'Importados' }), h('th', { text: 'Origem' }), h('th', {}))),
+      h('tbody', {}, linhas.map(([dia, d]) => h('tr', {},
+        h('td', {}, dia === hojeIso ? h('strong', { text: `Hoje · ${dataBr(dia)}` }) : dataBr(dia)),
+        h('td', { class: 'num' }, dia === hojeIso ? h('strong', { text: String(d.total) }) : String(d.total)),
+        h('td', { text: [...d.origens.entries()].sort((a, b) => b[1] - a[1]).map(([o, n]) => `${o} ${n}`).join(' · ') || '—' }),
+        h('td', { class: 'num' }, d.total ? h('button', { class: 'btn sec peq', text: 'Ver leads', onclick: () => ver(dia) }) : null)))),
+      h('tfoot', {}, h('tr', {}, h('td', { text: 'Total no período' }), h('td', { class: 'num' }, h('strong', { text: String(totalPeriodo) })), h('td', {}), h('td', {}))))));
+}
+
 function viewLeads() {
   const f = estado.f;
   const base = leadsFiltrados(true);
@@ -1000,6 +1031,7 @@ function viewLeads() {
     : (estado.leadsPronto ? h('p', { class: 'vazio', text: 'Nenhum lead por aqui.' }) : carregandoLogo('Carregando leads…'));
 
   return h('div', {}, (ehConsultor() || ehSupervisor()) ? h('div', { style: 'margin-bottom:12px' }, botaoProximo()) : null, cards,
+    ehAdmin() ? cartaoImportadosPorDia() : null,
     h('div', { class: 'cartao' }, h('div', { class: 'linha' }, filtros), h('div', { class: 'linha', style: 'margin-top:12px' }, dataFiltros),
       ehAdmin() ? h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn sec peq', onclick: () => exportarLeads(lista), text: `Exportar ${lista.length} leads (CSV)` })) : null),
     h('div', { class: 'cartao' }, tabela,
