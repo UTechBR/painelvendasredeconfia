@@ -423,12 +423,23 @@ export function unirComRetornoNv(linhasForn, linhasNv) {
   const saida = [[...idxF.map((i) => linhasForn[0][i]), ...idxNv.map((i) => linhasNv[0][i])]];
   const resumo = { comRetorno: 0, semRetorno: 0, soNoRetorno: 0 };
   const usados = new Set();
+  // sem telefone no Nova Vida (CPF que não voltou ou voltou sem celular): usa o telefone da planilha de origem,
+  // senão o painel lê só DDDCEL1/CEL1 e o lead fica sem telefone
+  const cabSaida = saida[0].map(normCab);
+  const iDddSaida = cabSaida.indexOf('dddcel1');
+  const iCelSaida = cabSaida.indexOf('cel1');
+  const podePreencher = iDddSaida >= 0 && iCelSaida >= 0 && cf.tel >= 0;
   for (const l of linhasForn.slice(1)) {
     if (!l.some((x) => limparTexto(x))) continue;
     const c = normalizarCpf(l[cf.cpf]);
     const r = porCpf.get(c);
     if (r) { usados.add(c); resumo.comRetorno++; } else resumo.semRetorno++;
-    saida.push([...idxF.map((i) => l[i] ?? ''), ...idxNv.map((i) => (r ? r[i] ?? '' : ''))]);
+    const linha = [...idxF.map((i) => l[i] ?? ''), ...idxNv.map((i) => (r ? r[i] ?? '' : ''))];
+    if (podePreencher && !soDigitos(linha[iCelSaida])) {
+      const t = normalizarTelefone(numeroComDdd(l, cf.tel, cf.ddd));
+      if (t) { linha[iDddSaida] = t.slice(0, 2); linha[iCelSaida] = t.slice(2); }
+    }
+    saida.push(linha);
   }
   resumo.soNoRetorno = [...porCpf.keys()].filter((c) => !usados.has(c)).length;
   return { linhas: saida, resumo };
