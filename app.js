@@ -936,20 +936,18 @@ function cartaoImportadosPorDia() {
     dias.set(dia, d);
   });
   const hojeIso = hoje();
-  const corte = L.diaLocal(Date.now() - 13 * 86400000);
-  const lista = [...dias.entries()].filter(([dia]) => dia >= corte && dia !== hojeIso).sort((a, b) => (a[0] < b[0] ? 1 : -1));
-  const linhas = [[hojeIso, dias.get(hojeIso) || { total: 0, origens: new Map() }], ...lista];
-  const totalPeriodo = linhas.reduce((s, [, d]) => s + d.total, 0);
+  const ontemIso = L.diaLocal(Date.now() - 86400000);
+  const vazio = () => ({ total: 0, origens: new Map() });
+  const linhas = [[hojeIso, dias.get(hojeIso) || vazio()], [ontemIso, dias.get(ontemIso) || vazio()]];
   const ver = (dia) => { f.dataTipo = 'chegada'; f.de = dia; f.ate = dia; f.limite = LINHAS_POR_PAGINA; renderConteudo(); };
-  return h('div', { class: 'cartao' }, h('h3', { text: 'Importados por dia (últimos 14 dias)' }),
+  return h('div', { class: 'cartao' }, h('h3', { text: 'Importados hoje e ontem' }),
     h('div', { class: 'tabela-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', { text: 'Dia' }), h('th', { class: 'num', text: 'Importados' }), h('th', { text: 'Origem' }), h('th', {}))),
       h('tbody', {}, linhas.map(([dia, d]) => h('tr', {},
-        h('td', {}, dia === hojeIso ? h('strong', { text: `Hoje · ${dataBr(dia)}` }) : dataBr(dia)),
+        h('td', {}, dia === hojeIso ? h('strong', { text: `Hoje · ${dataBr(dia)}` }) : `Ontem · ${dataBr(dia)}`),
         h('td', { class: 'num' }, dia === hojeIso ? h('strong', { text: String(d.total) }) : String(d.total)),
         h('td', { text: [...d.origens.entries()].sort((a, b) => b[1] - a[1]).map(([o, n]) => `${o} ${n}`).join(' · ') || '—' }),
-        h('td', { class: 'num' }, d.total ? h('button', { class: 'btn sec peq', text: 'Ver leads', onclick: () => ver(dia) }) : null)))),
-      h('tfoot', {}, h('tr', {}, h('td', { text: 'Total no período' }), h('td', { class: 'num' }, h('strong', { text: String(totalPeriodo) })), h('td', {}), h('td', {}))))));
+        h('td', { class: 'num' }, d.total ? h('button', { class: 'btn sec peq', text: 'Ver leads', onclick: () => ver(dia) }) : null)))))));
 }
 
 function viewLeads() {
