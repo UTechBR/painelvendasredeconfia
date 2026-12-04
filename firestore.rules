@@ -185,6 +185,16 @@ service cloud.firestore {
             && request.resource.data.lojaId is string
             && request.resource.data.lojaId != resource.data.lojaId)
 
+        // Robô envia aos supervisores o lead que a Central gravou sem loja (lote "lbmg" + data = CLT · Vende Aí · simulação BMG aprovada).
+        || (ehIntegracao()
+            && resource.data.get('lojaId', null) == null
+            && resource.data.consultorId == null
+            && resource.data.status == 'novo'
+            && resource.data.get('indicacao', false) == false
+            && resource.data.get('loteId', '').matches('lbmg[0-9]{8}')
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lojaId', 'enviadoEm'])
+            && request.resource.data.lojaId is string)
+
         // Supervisor e consultor trabalham o lead (status, observação, venda).
         || (((ehSupervisor() && resource.data.lojaId == eu().lojaId)
              || (ehConsultor() && resource.data.consultorId == eu().id && resource.data.status != 'venda'))
