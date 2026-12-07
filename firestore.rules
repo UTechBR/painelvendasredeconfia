@@ -30,6 +30,8 @@ service cloud.firestore {
 
     function indicValida(x) { return x.nome is string && x.cpf is string && x.cpf.matches('^[0-9]{11}$'); }
     function indicVazia(x) { return x.nome == '' && x.cpf == ''; }
+    // CLT: indicação só com o nome (CPF em branco)
+    function indicSemCpf(x) { return x.nome is string && x.nome.size() >= 2 && x.cpf == ''; }
     function setupFeito() { return exists(/databases/$(database)/documents/config/setup); }
     function setupFeitoDepois() { return existsAfter(/databases/$(database)/documents/config/setup); }
 
@@ -151,7 +153,7 @@ service cloud.firestore {
             && request.resource.data.indicacao == true
             && request.resource.data.status == 'novo'
             && request.resource.data.lojaId == eu().lojaId
-            && request.resource.data.cpf.matches('^[0-9]{11}$')
+            && (request.resource.data.cpf.matches('^[0-9]{11}$') || (request.resource.data.produtoId == 'clt' && request.resource.data.cpf == ''))
             && request.resource.data.nome is string
             && request.resource.data.nome.size() >= 2 && request.resource.data.nome.size() <= 120
             && request.resource.data.indicadoDe is string
@@ -203,13 +205,13 @@ service cloud.firestore {
             // valor da venda (opcional): vazio ou número entre 0 e 100 milhões
             && (!('valorVenda' in request.resource.data) || request.resource.data.valorVenda == null
                 || (request.resource.data.valorVenda is number && request.resource.data.valorVenda >= 0 && request.resource.data.valorVenda < 100000000))
-            // venda fechada só com as indicações preenchidas (nome e CPF): no CLT as indicações são opcionais (cada uma válida ou em branco);
+            // venda fechada só com as indicações preenchidas (nome e CPF): no CLT as indicações são opcionais (cada uma completa, só com o nome, ou em branco);
             // os demais produtos exigem as 3
             && (request.resource.data.status != 'venda'
                 || (request.resource.data.indicacoes.size() >= 3
-                    && (indicValida(request.resource.data.indicacoes[0]) || (resource.data.produtoId == 'clt' && indicVazia(request.resource.data.indicacoes[0])))
-                    && (indicValida(request.resource.data.indicacoes[1]) || (resource.data.produtoId == 'clt' && indicVazia(request.resource.data.indicacoes[1])))
-                    && (indicValida(request.resource.data.indicacoes[2]) || (resource.data.produtoId == 'clt' && indicVazia(request.resource.data.indicacoes[2]))))));
+                    && (indicValida(request.resource.data.indicacoes[0]) || (resource.data.produtoId == 'clt' && (indicVazia(request.resource.data.indicacoes[0]) || indicSemCpf(request.resource.data.indicacoes[0]))))
+                    && (indicValida(request.resource.data.indicacoes[1]) || (resource.data.produtoId == 'clt' && (indicVazia(request.resource.data.indicacoes[1]) || indicSemCpf(request.resource.data.indicacoes[1]))))
+                    && (indicValida(request.resource.data.indicacoes[2]) || (resource.data.produtoId == 'clt' && (indicVazia(request.resource.data.indicacoes[2]) || indicSemCpf(request.resource.data.indicacoes[2])))))));
 
       allow delete: if ehAdmin();
     }

@@ -1216,11 +1216,12 @@ function abrirFicha(leadId, opcoes = {}) {
     h('p', { class: 'dica', text: 'Na hora marcada o painel mostra um aviso (com o painel aberto no navegador, mesmo em outra aba).' }));
   const textoStatus = h('p', { class: 'dica', 'aria-live': 'polite' });
   const obrigIndic = L.obrigatoriasIndicacao(lead.produtoId);
+  const cpfOpc = lead.produtoId === 'clt'; // CLT: o CPF da indicação é opcional
   const itensInd = Array.from({ length: L.TOTAL_INDICACOES }, (_, i) => {
     const ex = (lead.indicacoes || [])[i] || {};
     return {
       nome: h('input', { type: 'text', maxlength: '120', placeholder: 'Nome', 'aria-label': `Indicação ${i + 1}: nome`, value: ex.nome || '' }),
-      cpf: h('input', { type: 'text', inputmode: 'numeric', maxlength: '14', placeholder: 'CPF', 'aria-label': `Indicação ${i + 1}: CPF`, value: ex.cpf ? L.formatarCpf(ex.cpf) : '' }),
+      cpf: h('input', { type: 'text', inputmode: 'numeric', maxlength: '14', placeholder: cpfOpc ? 'CPF (opcional)' : 'CPF', 'aria-label': `Indicação ${i + 1}: CPF`, value: ex.cpf ? L.formatarCpf(ex.cpf) : '' }),
       tel: h('input', { type: 'tel', maxlength: '16', placeholder: 'Telefone (opcional)', 'aria-label': `Indicação ${i + 1}: telefone`, value: ex.telefone ? L.formatarTelefone(ex.telefone) : '' }),
       erro: h('small', { hidden: true }),
     };
@@ -1228,7 +1229,7 @@ function abrirFicha(leadId, opcoes = {}) {
   const valorVenda = h('input', { type: 'text', inputmode: 'decimal', maxlength: '14', placeholder: '0,00', value: lead.valorVenda != null ? String(lead.valorVenda).replace('.', ',') : '' });
   const blocoVenda = h('div', {},
     h('div', { class: 'linha' }, campo('Data da venda', dataVenda), campo('Valor da venda em R$ (opcional)', valorVenda)),
-    h('div', { class: 'indic' }, h('b', { text: obrigIndic === L.TOTAL_INDICACOES ? `Quem mais esse cliente indica? Informe ${L.TOTAL_INDICACOES} pessoas (nome e CPF).` : (obrigIndic === 0 ? `Quem mais esse cliente indica? Opcional: pode preencher até ${L.TOTAL_INDICACOES} pessoas (nome e CPF).` : `Quem mais esse cliente indica? Informe pelo menos ${obrigIndic} pessoa (nome e CPF). Pode preencher até ${L.TOTAL_INDICACOES}.`) }),
+    h('div', { class: 'indic' }, h('b', { text: obrigIndic === L.TOTAL_INDICACOES ? `Quem mais esse cliente indica? Informe ${L.TOTAL_INDICACOES} pessoas (nome e CPF).` : (obrigIndic === 0 ? `Quem mais esse cliente indica? Opcional: pode preencher até ${L.TOTAL_INDICACOES} pessoas (nome é o único campo obrigatório; CPF e telefone, se tiver).` : `Quem mais esse cliente indica? Informe pelo menos ${obrigIndic} pessoa (nome e CPF). Pode preencher até ${L.TOTAL_INDICACOES}.`) }),
       h('p', { class: 'dica', text: 'Elas viram novos leads para você trabalhar.' }),
       itensInd.map((it) => h('div', { class: 'item' }, it.nome, it.cpf, it.tel, it.erro))));
   const erroGeral = h('div', { class: 'erro', hidden: true, role: 'alert' });
@@ -1265,7 +1266,7 @@ function abrirFicha(leadId, opcoes = {}) {
       if (!vv.ok) { erroGeral.textContent = 'Valor da venda inválido. Use números, como 1.500,00.'; erroGeral.hidden = false; return; }
       // só envia o valor quando há o que gravar (evita falha se as regras novas do Firebase ainda não foram publicadas)
       if (vv.valor !== null || lead.valorVenda != null) upd.valorVenda = vv.valor;
-      const v = L.validarIndicacoes(itensInd.map((it) => ({ nome: it.nome.value, cpf: it.cpf.value, telefone: it.tel.value })), lead.cpf, obrigIndic);
+      const v = L.validarIndicacoes(itensInd.map((it) => ({ nome: it.nome.value, cpf: it.cpf.value, telefone: it.tel.value })), lead.cpf, obrigIndic, cpfOpc);
       if (!v.ok) {
         v.erros.forEach((e, i) => { if (e) { itensInd[i].erro.textContent = e; itensInd[i].erro.hidden = false; } });
         erroGeral.textContent = obrigIndic === L.TOTAL_INDICACOES ? `Para fechar a venda, preencha as ${L.TOTAL_INDICACOES} indicações corretamente.` : (obrigIndic === 0 ? 'Há indicação preenchida de forma incompleta ou inválida: corrija ou apague os campos.' : `Para fechar a venda, preencha pelo menos ${obrigIndic} indicação (nome e CPF) corretamente.`);
@@ -1274,7 +1275,9 @@ function abrirFicha(leadId, opcoes = {}) {
       }
       upd.indicacoes = v.itens;
       // só viram lead as indicações preenchidas que ainda não estavam na venda
-      const novas = v.itens.filter((it) => it.cpf && !(lead.indicacoes || []).some((x) => x.cpf === it.cpf));
+      // sem CPF só vira lead se tiver telefone (id fixo pela posição, para não duplicar ao editar a venda)
+      const jaTinha = (it) => (lead.indicacoes || []).some((x) => (it.cpf ? x.cpf === it.cpf : (!x.cpf && x.nome === it.nome && (x.telefone || '') === (it.telefone || ''))));
+      const novas = v.itens.map((it, pos) => ({ ...it, pos })).filter((it) => (it.cpf || it.telefone) && !jaTinha(it));
       if (novas.length) indicacoesNovas = novas;
     }
     const entrada = { em: new Date().toISOString(), por: estado.me.nome, st: sel.status };
@@ -1287,7 +1290,7 @@ function abrirFicha(leadId, opcoes = {}) {
       let jaExistiam = 0;
       // Cada indicação usa o mesmo id de um lead importado (produto + CPF): se o CPF já está na base, não duplica.
       for (const [i, it] of (indicacoesNovas || []).entries()) {
-        const idNovo = L.idLead(lead.produtoId, it.cpf);
+        const idNovo = it.cpf ? L.idLead(lead.produtoId, it.cpf) : L.idIndicacao(lead.id, it.pos);
         if (estado.leadsMap.has(idNovo)) { jaExistiam++; continue; }
         try {
           await setDoc(doc(db, 'leads', idNovo), {

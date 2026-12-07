@@ -763,7 +763,8 @@ export function fatiarDistribuicao(leadsPorProduto, plano, ordemAlvos) {
 // As demais podem ficar totalmente em branco; se começar a preencher uma, ela precisa estar completa.
 export const INDICACOES_OBRIGATORIAS_CLT = 0;
 export const obrigatoriasIndicacao = (produtoId) => (produtoId === 'clt' ? INDICACOES_OBRIGATORIAS_CLT : TOTAL_INDICACOES);
-export function validarIndicacoes(lista, cpfCliente, obrigatorias = TOTAL_INDICACOES) {
+// cpfOpcional (CLT): a indicação pode ir só com o nome; se o CPF for preenchido, precisa ser válido.
+export function validarIndicacoes(lista, cpfCliente, obrigatorias = TOTAL_INDICACOES, cpfOpcional = false) {
   const erros = [];
   const itens = [];
   const cpfs = new Set([cpfCliente]);
@@ -776,12 +777,13 @@ export function validarIndicacoes(lista, cpfCliente, obrigatorias = TOTAL_INDICA
     if (i >= obrigatorias && !nome && !soDigitos(it.cpf) && !telBruto) { erros.push(null); itens.push({ nome: '', cpf: '', telefone: '' }); continue; }
     let erro = null;
     if (nome.length < 2) erro = 'Informe o nome.';
+    else if (cpfOpcional && !soDigitos(it.cpf)) erro = null;
     else if (!cpfValido(cpf)) erro = 'CPF inválido.';
     else if (cpfs.has(cpf)) erro = cpf === cpfCliente ? 'É o CPF do próprio cliente.' : 'CPF repetido nas indicações.';
-    else if (telBruto && !telefone) erro = 'Telefone inválido (use DDD + número).';
+    if (!erro && telBruto && !telefone) erro = 'Telefone inválido (use DDD + número).';
     erros.push(erro);
-    if (!erro) cpfs.add(cpf);
-    itens.push({ nome, cpf, telefone });
+    if (!erro && soDigitos(it.cpf)) cpfs.add(cpf);
+    itens.push({ nome, cpf: soDigitos(it.cpf) ? cpf : '', telefone });
   }
   return { ok: erros.every((e) => !e), erros, itens };
 }
