@@ -465,7 +465,7 @@ function ouvir(consulta, aoReceber, silencioso = false) {
 }
 const docsComId = (snap) => snap.docs.map((d) => ({ _uid: d.id, id: d.id, ...d.data() }));
 
-// ---------- limpeza de lead CLT antigo + memória de CPFs apagados ----------
+// ---------- limpeza de lead antigo + memória de CPFs apagados ----------
 // Só o administrador apaga. O CPF apagado fica em cpfsAntigos por L.DIAS_BLOQUEIO dias (regra de duplicado e "não cobrar de novo").
 const msDe30Dias = L.DIAS_BLOQUEIO * 86400000;
 let memoriaCache = { em: 0, mapa: new Map() };
@@ -518,7 +518,7 @@ async function limparLeadsAntigos() {
       await lote.commit();
     }
     memoriaCache = { em: 0, mapa: new Map() };
-    if (apagados) aviso(`Limpei ${apagados} lead(s) CLT com mais de ${L.LIMPEZA_CLT_HORAS}h (vendas e retornos agendados ficam).`);
+    if (apagados) aviso(`Limpei ${apagados} lead(s) parados há mais de ${L.LIMPEZA_DIAS} dias (vendas e retornos agendados ficam).`);
   } catch (e) {
     console.error('limpeza', e?.code || e); // tenta de novo na próxima vez que o admin abrir o painel
   }
@@ -2339,7 +2339,7 @@ function viewImportar() {
     h('div', { class: 'linha' }, campo('Produto', produto), campo('De onde vieram esses leads?', origem, 'Obrigatório. Aparece em cada lead.'), campo('Planilha do fornecedor (.xlsx ou .csv)', arquivo), campo('Retorno do Nova Vida (opcional)', arquivoNv, 'Junto, os dados do Nova Vida entram na ficha e o valor do empréstimo continua o do fornecedor.')),
     nvApi ? h('div', { class: 'linha' }, h('label', { class: 'check' }, higienizarNv, ` Higienizar no Nova Vida ao importar (R$ ${CUSTO_NV.toFixed(2).replace('.', ',')} por CPF; pergunta antes de cobrar)`)) : null,
     h('div', { class: 'linha' }, h('label', { class: 'check' }, atualizarExist, ' Atualizar os dados de quem já está na base (mantém status, observação e consultor)')),
-    ehAdmin() ? h('div', { class: 'linha' }, h('label', { class: 'check' }, liberarApagados, ' Reimportar CPFs que foram apagados pela limpeza (ignora o bloqueio de 30 dias). O lead volta como novo e é apagado de novo em 48 h se não virar venda.')) : null,
+    ehAdmin() ? h('div', { class: 'linha' }, h('label', { class: 'check' }, liberarApagados, ' Reimportar CPFs que foram apagados pela limpeza (ignora o bloqueio de 30 dias). O lead volta como novo e é apagado de novo depois de 10 dias parado se não virar venda.')) : null,
     h('div', { class: 'linha' }, campo('Para onde vão esses leads?', destino, 'CLT do Vende Aí (simulação BMG aprovada) vai direto para o supervisor distribuir aos consultores.'))), saida, listaLotes);
 }
 

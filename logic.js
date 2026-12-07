@@ -1036,21 +1036,21 @@ export function cpfsParaHigienizar(linhas, { produtoId, existentes = new Set(), 
   return { cpfs, resumo };
 }
 
-// ---------- limpeza de lead CLT antigo ----------
-// CLT esfria rápido: depois de LIMPEZA_CLT_HORAS na plataforma o lead é apagado (menos que o painel carregue à toa).
+// ---------- limpeza de lead antigo ----------
+// Depois de LIMPEZA_DIAS dias parado (sem criação nem movimento nesse prazo) o lead de qualquer produto é apagado (menos que o painel carregue à toa).
 // Ficam de fora: venda fechada e retorno agendado para o futuro. O CPF apagado vai para uma memória leve
 // (cpfsAntigos) por DIAS_BLOQUEIO dias, para a regra de duplicado e o "não cobrar o Nova Vida de novo" continuarem valendo.
-export const LIMPEZA_CLT_HORAS = 48;
+export const LIMPEZA_DIAS = 10;
 const msDoCampo = (t) => (t && typeof t.toMillis === 'function' ? t.toMillis() : (Number.isFinite(t) ? t : null));
-const ehCltNome = (p) => semAcento(String(p?.nome || '')).trim().toLowerCase() === 'clt';
 
 export function leadsParaLimpar(leads, produtos, agora = Date.now()) {
-  const clt = new Set(produtos.filter(ehCltNome).map((p) => p.id));
-  const limite = agora - LIMPEZA_CLT_HORAS * 3600000;
+  const limite = agora - LIMPEZA_DIAS * MS_DIA;
   return leads.filter((l) => {
-    if (!clt.has(l.produtoId) || l.status === 'venda') return false;
+    if (l.status === 'venda') return false;
     const criado = msDoCampo(l.criadoEm);
-    if (criado === null || criado >= limite) return false;
+    if (criado === null) return false;
+    const mexido = Math.max(criado, msDoCampo(l.atualizadoEm) ?? 0, Date.parse((l.hist || []).at(-1)?.em) || 0);
+    if (mexido >= limite) return false;
     if (l.status === 'retornar' && l.retornarEm) {
       const t = new Date(`${l.retornarEm}T${l.retornarHora || '00:00'}:00`).getTime();
       if (Number.isFinite(t) && t > agora) return false;
