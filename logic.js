@@ -22,6 +22,7 @@ export const STATUS = [
 
 export const TOTAL_INDICACOES = 3;
 export const MAX_EXTRAS = 18;
+export const MAX_TELEFONES = 8; // o principal + até 7 na ficha (Telefone 2 a 8)
 
 // ---------- texto ----------
 export function semAcento(s) {
@@ -164,8 +165,22 @@ export function detectarColunas(cabecalho) {
   // segundo telefone (DDDCEL2 + CEL2), guardado na ficha como "Telefone 2"
   const ddd2 = achar(/^ddd ?cel ?2$/);
   const tel2 = achar(/^cel ?2$/);
+  // demais telefones da planilha (FONE 2…9, TELEFONE 3, CEL 4, DDDCEL3 + CEL3…): todos vão para a ficha
+  const fones = [];
+  if (tel2 >= 0) fones.push({ ddd: ddd2, tel: tel2 });
+  for (let k = 2; k <= MAX_TELEFONES + 1; k++) {
+    if (k === 2 && tel2 >= 0) continue;
+    const reDdd = new RegExp(`^ddd ?cel ?${k}$`);
+    const reCel = new RegExp(`^(cel|celular|fone|telefone|whatsapp|whats) ?${k}$`);
+    const b = n.findIndex((c, idx) => reCel.test(c) && !usados.has(idx));
+    if (b < 0) continue;
+    const a = n.findIndex((c, idx) => reDdd.test(c) && !usados.has(idx));
+    usados.add(b);
+    if (a >= 0) usados.add(a);
+    fones.push({ ddd: a, tel: b });
+  }
   const extras = n.map((c, i) => i).filter((i) => !usados.has(i) && n[i] !== '');
-  return { nome, cpf, tel, ddd, tel2, ddd2, extras };
+  return { nome, cpf, tel, ddd, tel2, ddd2, fones, extras };
 }
 
 // ---------- layouts de cada produto ----------
@@ -448,7 +463,7 @@ export function unirComRetornoNv(linhasForn, linhasNv) {
 // Como a ficha agrupa os campos guardados em lead.extras (o que não estiver aqui vai para "Outras informações").
 export const GRUPOS_FICHA = [
   { titulo: 'Oferta', chaves: ['Parcela', 'Taxa', 'Banco da oferta', 'Simulação em', 'Margem disponível', 'Elegível', 'Garantia', 'Alertas', 'Válido até'] },
-  { titulo: 'Contato', chaves: ['Telefone 2', 'Telefone 3', 'Telefone (sem DDD)', 'Melhor horário para ligar', 'E-mail', 'E-mail 2', 'E-mail 3'] },
+  { titulo: 'Contato', chaves: ['Telefone 2', 'Telefone 3', 'Telefone 4', 'Telefone 5', 'Telefone 6', 'Telefone 7', 'Telefone 8', 'Telefone (sem DDD)', 'Melhor horário para ligar', 'E-mail', 'E-mail 2', 'E-mail 3'] },
   { titulo: 'Perfil', chaves: ['Nome da mãe', 'Nascimento', 'Data de nascimento', 'Sexo', 'Renda estimada', 'Profissão provável', 'Fonte de renda', 'Faixa de renda', 'Classe econômica', 'Possui veículo', 'Possui imóvel'] },
   { titulo: 'Endereço', chaves: ['Endereço', 'Bairro', 'Cidade', 'CEP', 'Outro endereço'] },
   { titulo: 'Crédito', chaves: ['Faixa de score', 'Score', 'Score digital', 'Perfil de crédito', 'Propensão a pagar', 'Possui FGTS', 'Perfil CLT', 'Tempo de emprego (médio)', 'Rotatividade', 'Risco ocupacional', 'Aprovado no BMG', 'Aprovado em', 'Valor do empréstimo'] },
@@ -496,6 +511,11 @@ export function montarMensagem(modelo, dados) {
 }
 
 // Junta DDD + número quando a planilha traz os dois em colunas separadas.
+// telefones que já estão em extras ("Telefone 2", "Telefone 3"…), só os dígitos, na ordem
+function fonesDosExtras(extras) {
+  return Object.keys(extras).filter((k) => /^Telefone \d+$/.test(k)).sort((a, b) => Number(a.slice(9)) - Number(b.slice(9))).map((k) => soDigitos(extras[k]));
+}
+
 function numeroComDdd(linha, iTel, iDdd) {
   if (iTel < 0) return '';
   const numero = soDigitos(linha[iTel]);
@@ -581,34 +601,34 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
     let telefone = '';
     if (layoutForn) {
       // o do Nova Vida (higienizado) vem primeiro; depois os telefones do fornecedor, sem repetir
-      const brutos = [numeroComDdd(l, col.tel, col.ddd), col.tel2 >= 0 ? numeroComDdd(l, col.tel2, col.ddd2) : ''];
-      for (const k of ['telefone 1', 'telefone 2', 'telefone 3']) { const i = cabNorm.indexOf(k); if (i >= 0 && i !== col.tel) brutos.push(l[i]); }
-      const fones = [...new Set(brutos.map(normalizarTelefone).filter(Boolean))];
+      const brutos = [numeroComDdd(l, col.tel, col.ddd)];
+      for (const f of col.fones || []) brutos.push(numeroComDdd(l, f.tel, f.ddd));
+      for (let k = 1; k <= MAX_TELEFONES; k++) { const i = cabNorm.indexOf(`telefone ${k}`); if (i >= 0 && i !== col.tel) brutos.push(l[i]); }
+      const fones = [...new Set(brutos.map(normalizarTelefone).filter(Boolean))].slice(0, MAX_TELEFONES);
       telefone = fones[0] || '';
-      if (fones[1]) extras['Telefone 2'] = formatarTelefone(fones[1]);
-      if (fones[2]) extras['Telefone 3'] = formatarTelefone(fones[2]);
+      fones.slice(1).forEach((f, i) => { extras[`Telefone ${i + 2}`] = formatarTelefone(f); });
     } else {
       // telefone que não dá para discar (sem DDD, por exemplo) fica visível na ficha
       const telBruto = numeroComDdd(l, col.tel, col.ddd);
-      telefone = col.tel >= 0 ? normalizarTelefone(telBruto) : '';
-      if (telBruto && !/^0+$/.test(telBruto) && !telefone) extras['Telefone (sem DDD)'] = telBruto;
-      if (col.tel2 >= 0) {
-        const t2 = normalizarTelefone(numeroComDdd(l, col.tel2, col.ddd2));
-        if (t2 && t2 !== telefone) extras['Telefone 2'] = formatarTelefone(t2);
-      }
-
+      const principal = col.tel >= 0 ? normalizarTelefone(telBruto) : '';
+      if (telBruto && !/^0+$/.test(telBruto) && !principal) extras['Telefone (sem DDD)'] = telBruto;
+      // todos os telefones da planilha: o primeiro que dá para discar é o principal, os outros vão como Telefone 2, 3…
+      const outros = (col.fones || []).map((f) => normalizarTelefone(numeroComDdd(l, f.tel, f.ddd)));
+      const fones = [...new Set([principal, ...outros].filter(Boolean))].slice(0, MAX_TELEFONES);
+      telefone = fones[0] || '';
+      for (const k of Object.keys(extras)) if (/^Telefone \d+$/.test(k)) delete extras[k];
+      fones.slice(1).forEach((f, i) => { extras[`Telefone ${i + 2}`] = formatarTelefone(f); });
     }
     const api = retornoApi.get(cpf);
     if (api) {
       // Nova Vida (API): completa a ficha sem sobrescrever o que já veio; telefone com WhatsApp passa na frente
       for (const [k, v] of Object.entries(extrasDaApi(api))) if (extras[k] === undefined) extras[k] = v;
       const fonesApi = [...(api.telefones || [])].sort((a, b) => Number(b.whatsapp) - Number(a.whatsapp)).map((t) => ({ n: normalizarTelefone(t.numero), wa: t.whatsapp })).filter((t) => t.n);
-      const atuais = [telefone, soDigitos(extras['Telefone 2']), soDigitos(extras['Telefone 3'])].map(normalizarTelefone).filter(Boolean);
+      const atuais = [telefone, ...fonesDosExtras(extras)].map(normalizarTelefone).filter(Boolean);
       const todos = [...new Set([...fonesApi.map((t) => t.n), ...atuais])];
       telefone = todos[0] || telefone;
-      delete extras['Telefone 2']; delete extras['Telefone 3'];
-      if (todos[1]) extras['Telefone 2'] = formatarTelefone(todos[1]);
-      if (todos[2]) extras['Telefone 3'] = formatarTelefone(todos[2]);
+      for (const k of Object.keys(extras)) if (/^Telefone \d+$/.test(k)) delete extras[k];
+      todos.slice(1, MAX_TELEFONES).forEach((f, i) => { extras[`Telefone ${i + 2}`] = formatarTelefone(f); });
       if (fonesApi.some((t) => t.wa && t.n === telefone)) extras['WhatsApp (telefone 1)'] = 'Sim'; else delete extras['WhatsApp (telefone 1)'];
     }
     if (paraAtualizar) {

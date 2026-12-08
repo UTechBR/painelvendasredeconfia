@@ -914,7 +914,7 @@ function leadsFiltrados(ignorarStatus = false) {
     if (busca) {
       const achouNome = L.semAcento(l.nome).toLowerCase().includes(busca);
       const achouCpf = buscaNum.length >= 3 && l.cpf.includes(buscaNum);
-      const achouFone = buscaNum.length >= 4 && [l.telefone, L.soDigitos(l.extras?.['Telefone 2']), L.soDigitos(l.extras?.['Telefone 3'])].some((t) => t && t.includes(buscaNum));
+      const achouFone = buscaNum.length >= 4 && [l.telefone, ...Object.entries(l.extras || {}).filter(([k]) => /^Telefone \d+$/.test(k)).map(([, v]) => L.soDigitos(v))].some((t) => t && t.includes(buscaNum));
       if (!achouNome && !achouCpf && !achouFone) return false;
     }
     return true;
@@ -1163,7 +1163,7 @@ function fichaDados(lead) {
     const linhas = [];
     for (const [k, v] of g.itens) {
       if (mascarar && k === 'Nome da mãe') continue;
-      if (/^Telefone [23]$/.test(k) && !mascarar) {
+      if (/^Telefone \d+$/.test(k) && !mascarar) {
         const t2 = L.normalizarTelefone(v);
         if (t2) { linhas.push(h('div', { class: 'ficha-fone2' }, blocoTelefone(lead, t2, { rotulo: k, procon: k === 'Telefone 2' ? ex['Procon (telefone 2)'] : undefined }))); continue; }
       }
