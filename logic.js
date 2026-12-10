@@ -190,7 +190,7 @@ export const ROTULOS_GENERICOS = {
   nasc: ['Data de nascimento', 'data'], 'data nascimento': ['Data de nascimento', 'data'], 'data de nascimento': ['Data de nascimento', 'data'],
   email: ['E-mail', 'minusc'], endereco: ['Endereço', 'titulo'], bairro: ['Bairro', 'titulo'], cidade: ['Cidade', 'titulo'], cep: ['CEP', 'cep'],
   matricula: ['Matrícula', null], idade: ['Idade', null], autoarquia: ['Órgão', 'titulo'], zap: ['WhatsApp', 'simnao'],
-  convenio: ['Convênio', null], 'produto consultado': ['Produto consultado', null], emprestimo: ['Margem disponível', 'dinheiro'],
+  convenio: ['Convênio', null], 'produto consultado': ['Produto consultado', null], emprestimo: ['Margem', 'dinheiro'],
 };
 // Ao atualizar um lead antigo: tira as chaves com o nome cru da planilha quando a versão com nome bonito já veio junto.
 export function limparRotulosAntigos(extras, novos) {
@@ -199,6 +199,7 @@ export function limparRotulosAntigos(extras, novos) {
     const g = ROTULOS_GENERICOS[semAcento(limparTexto(k)).toLowerCase()];
     if (g && g[0] !== k && novos[g[0]] !== undefined) delete r[k];
   }
+  if (novos.Margem !== undefined) delete r['Margem disponível']; // nome que eu usei por engano numa versão anterior
   return r;
 }
 
@@ -479,7 +480,7 @@ export function unirComRetornoNv(linhasForn, linhasNv) {
 
 // Como a ficha agrupa os campos guardados em lead.extras (o que não estiver aqui vai para "Outras informações").
 export const GRUPOS_FICHA = [
-  { titulo: 'Oferta', chaves: ['Parcela', 'Taxa', 'Banco da oferta', 'Simulação em', 'Margem disponível', 'Elegível', 'Garantia', 'Alertas', 'Válido até'] },
+  { titulo: 'Oferta', chaves: ['Parcela', 'Taxa', 'Banco da oferta', 'Simulação em', 'Margem', 'Margem disponível', 'Elegível', 'Garantia', 'Alertas', 'Válido até'] },
   { titulo: 'Contato', chaves: ['Telefone 2', 'Telefone 3', 'Telefone 4', 'Telefone 5', 'Telefone 6', 'Telefone 7', 'Telefone 8', 'Telefone (sem DDD)', 'Melhor horário para ligar', 'E-mail', 'E-mail 2', 'E-mail 3'] },
   { titulo: 'Perfil', chaves: ['Nome da mãe', 'Nascimento', 'Data de nascimento', 'Sexo', 'Renda estimada', 'Profissão provável', 'Fonte de renda', 'Faixa de renda', 'Classe econômica', 'Possui veículo', 'Possui imóvel'] },
   { titulo: 'Endereço', chaves: ['Endereço', 'Bairro', 'Cidade', 'CEP', 'Outro endereço'] },
@@ -562,7 +563,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
   const layoutTransf = !layoutForn && ehLayoutTransferencia(cabNorm);
   const layoutNv = (layoutForn || !colunasPerfil.length) && ehLayoutNv(cabNorm);
   const extrasUsados = layoutForn || layoutTransf ? [] : colunasPerfil.length ? colunasPerfil : layoutNv ? [] : col.extras.slice(0, MAX_EXTRAS).map((idx) => { const g = ROTULOS_GENERICOS[cabNorm[idx]]; return { idx, rotulo: g ? g[0] : limparTexto(cab[idx]).slice(0, 40), formato: g ? g[1] : null }; });
-  // coluna EMPRESTIMO = valor da margem do cliente: vira "Margem disponível" (R$) na ficha, em vez de um número solto
+  // coluna EMPRESTIMO = valor da margem do cliente: vira "Margem" (R$) na ficha, em vez de um número solto
   const iMargem = layoutForn || layoutTransf ? -1 : cabNorm.indexOf('emprestimo');
   if (iMargem >= 0) { const k = extrasUsados.findIndex((e) => e.idx === iMargem); if (k >= 0) extrasUsados.splice(k, 1); }
   const leads = [];
@@ -611,7 +612,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
       if (/^Telefone \d$/.test(rotulo) && /^0*$/.test(soDigitos(v))) continue; // "0" = sem telefone
       extras[rotulo] = v;
     }
-    if (iMargem >= 0) { const mt = limparTexto(l[iMargem]); if (mt && numeroBr(mt) !== null) extras['Margem disponível'] = formatarExtra(mt, 'dinheiro'); }
+    if (iMargem >= 0) { const mt = limparTexto(l[iMargem]); if (mt && numeroBr(mt) !== null) extras.Margem = formatarExtra(mt, 'dinheiro'); }
     if (layoutForn) {
       // fornecedor + (se veio junto) Nova Vida; o valor do empréstimo é o do fornecedor
       const f = extrasLayoutFornecedor(l, cabNorm);
