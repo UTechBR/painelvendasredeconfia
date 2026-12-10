@@ -185,6 +185,23 @@ export function detectarColunas(cabecalho) {
 
 // ---------- layouts de cada produto ----------
 // [coluna (sem acento, minúscula, "_" vira espaço), rótulo na ficha, formato]
+// Planilhas sem perfil de produto: colunas comuns ganham nome bonito e formato (data do Excel, e-mail…), em vez do nome cru da planilha.
+export const ROTULOS_GENERICOS = {
+  nasc: ['Data de nascimento', 'data'], 'data nascimento': ['Data de nascimento', 'data'], 'data de nascimento': ['Data de nascimento', 'data'],
+  email: ['E-mail', 'minusc'], endereco: ['Endereço', 'titulo'], bairro: ['Bairro', 'titulo'], cidade: ['Cidade', 'titulo'], cep: ['CEP', 'cep'],
+  matricula: ['Matrícula', null], idade: ['Idade', null], autoarquia: ['Órgão', 'titulo'], zap: ['WhatsApp', 'simnao'],
+  convenio: ['Convênio', null], 'produto consultado': ['Produto consultado', null], emprestimo: ['Margem disponível', 'dinheiro'],
+};
+// Ao atualizar um lead antigo: tira as chaves com o nome cru da planilha quando a versão com nome bonito já veio junto.
+export function limparRotulosAntigos(extras, novos) {
+  const r = { ...extras };
+  for (const k of Object.keys(r)) {
+    const g = ROTULOS_GENERICOS[semAcento(limparTexto(k)).toLowerCase()];
+    if (g && g[0] !== k && novos[g[0]] !== undefined) delete r[k];
+  }
+  return r;
+}
+
 export const PERFIS_PRODUTO = {
   clt: [
     ['data nascimento', 'Data de nascimento', 'data'], ['matricula', 'Matrícula'], ['prazo', 'Prazo (meses)'],
@@ -544,7 +561,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
   const layoutForn = ehLayoutFornecedor(cabNorm);
   const layoutTransf = !layoutForn && ehLayoutTransferencia(cabNorm);
   const layoutNv = (layoutForn || !colunasPerfil.length) && ehLayoutNv(cabNorm);
-  const extrasUsados = layoutForn || layoutTransf ? [] : colunasPerfil.length ? colunasPerfil : layoutNv ? [] : col.extras.slice(0, MAX_EXTRAS).map((idx) => ({ idx, rotulo: limparTexto(cab[idx]).slice(0, 40), formato: null }));
+  const extrasUsados = layoutForn || layoutTransf ? [] : colunasPerfil.length ? colunasPerfil : layoutNv ? [] : col.extras.slice(0, MAX_EXTRAS).map((idx) => { const g = ROTULOS_GENERICOS[cabNorm[idx]]; return { idx, rotulo: g ? g[0] : limparTexto(cab[idx]).slice(0, 40), formato: g ? g[1] : null }; });
   // coluna EMPRESTIMO = valor da margem do cliente: vira "Margem disponível" (R$) na ficha, em vez de um número solto
   const iMargem = layoutForn || layoutTransf ? -1 : cabNorm.indexOf('emprestimo');
   if (iMargem >= 0) { const k = extrasUsados.findIndex((e) => e.idx === iMargem); if (k >= 0) extrasUsados.splice(k, 1); }

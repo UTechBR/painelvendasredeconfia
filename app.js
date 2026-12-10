@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261210a';
-import * as L from './logic.js?v=20261210a';
-import { lerXlsx } from './xlsx.js?v=20261210a';
-import { iniciarRede } from './fundo.js?v=20261210a';
-import { bmgApi } from './bmg-config.js?v=20261210a';
-import { blocoBmg } from './bmg.js?v=20261210a';
-import { nvApi } from './nv-config.js?v=20261210a';
+import { firebaseConfig } from './firebase-config.js?v=20261210b';
+import * as L from './logic.js?v=20261210b';
+import { lerXlsx } from './xlsx.js?v=20261210b';
+import { iniciarRede } from './fundo.js?v=20261210b';
+import { bmgApi } from './bmg-config.js?v=20261210b';
+import { blocoBmg } from './bmg.js?v=20261210b';
+import { nvApi } from './nv-config.js?v=20261210b';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -2241,8 +2241,7 @@ function viewImportar() {
       for (const u of (p.atualizacoes || [])) {
         const velho = atual.get(u.id);
         if (!velho) continue;
-        const extrasNovos = { ...(velho.extras || {}), ...u.extras };
-        if (u.extras['Margem disponível']) delete extrasNovos.EMPRESTIMO; // antes a margem entrava com o nome cru da coluna
+        const extrasNovos = { ...L.limparRotulosAntigos(velho.extras || {}, u.extras), ...u.extras }; // troca o nome cru da planilha (EMPRESTIMO, NASC…) pelo nome bonito
         const dados = { extras: extrasNovos, dadosAtualizadosEm: serverTimestamp() };
         if (nvStatus.has(u.cpf)) { dados.higienizadoEm = serverTimestamp(); dados.nvStatus = nvStatus.get(u.cpf); }
         if (u.telefone) dados.telefone = u.telefone;
