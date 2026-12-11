@@ -191,6 +191,8 @@ export const ROTULOS_GENERICOS = {
   email: ['E-mail', 'minusc'], endereco: ['Endereço', 'titulo'], bairro: ['Bairro', 'titulo'], cidade: ['Cidade', 'titulo'], cep: ['CEP', 'cep'],
   matricula: ['Matrícula', null], idade: ['Idade', null], autoarquia: ['Órgão', 'titulo'], zap: ['WhatsApp', 'simnao'],
   convenio: ['Convênio', null], 'produto consultado': ['Produto consultado', null], emprestimo: ['Margem', 'dinheiro'],
+  'margem disponivel': ['Margem', 'dinheiro'], 'valor beneficio': ['Valor do benefício', 'dinheiro'], 'nome mae': ['Nome da mãe', 'titulo'],
+  municipio: ['Cidade', 'titulo'], sexo: ['Sexo', 'sexo'], email1: ['E-mail', 'minusc'], email2: ['E-mail 2', 'minusc'], email3: ['E-mail 3', 'minusc'],
 };
 // Ao atualizar um lead antigo: tira as chaves com o nome cru da planilha quando a versão com nome bonito já veio junto.
 export function limparRotulosAntigos(extras, novos) {
@@ -562,9 +564,9 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
   const layoutForn = ehLayoutFornecedor(cabNorm);
   const layoutTransf = !layoutForn && ehLayoutTransferencia(cabNorm);
   const layoutNv = (layoutForn || !colunasPerfil.length) && ehLayoutNv(cabNorm);
-  const extrasUsados = layoutForn || layoutTransf ? [] : colunasPerfil.length ? colunasPerfil : layoutNv ? [] : col.extras.slice(0, MAX_EXTRAS).map((idx) => { const g = ROTULOS_GENERICOS[cabNorm[idx]]; return { idx, rotulo: g ? g[0] : limparTexto(cab[idx]).slice(0, 40), formato: g ? g[1] : null }; });
-  // coluna EMPRESTIMO = valor da margem do cliente: vira "Margem" (R$) na ficha, em vez de um número solto
-  const iMargem = layoutForn || layoutTransf ? -1 : cabNorm.indexOf('emprestimo');
+  const extrasUsados = layoutForn || layoutTransf ? [] : colunasPerfil.length ? colunasPerfil : layoutNv ? [] : [...col.extras].sort((a, b) => (ROTULOS_GENERICOS[cabNorm[a]] ? 0 : 1) - (ROTULOS_GENERICOS[cabNorm[b]] ? 0 : 1)).slice(0, MAX_EXTRAS).map((idx) => { const g = ROTULOS_GENERICOS[cabNorm[idx]]; return { idx, rotulo: g ? g[0] : limparTexto(cab[idx]).slice(0, 40), formato: g ? g[1] : null }; });
+  // coluna EMPRESTIMO ou Margem_Disponivel = valor da margem do cliente: vira "Margem" (R$) na ficha, em vez de um número solto
+  const iMargem = layoutForn || layoutTransf ? -1 : Math.max(cabNorm.indexOf('emprestimo'), cabNorm.indexOf('margem disponivel'));
   if (iMargem >= 0) { const k = extrasUsados.findIndex((e) => e.idx === iMargem); if (k >= 0) extrasUsados.splice(k, 1); }
   const leads = [];
   const ignorados = [];

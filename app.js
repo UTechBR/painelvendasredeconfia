@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261210c';
-import * as L from './logic.js?v=20261210c';
-import { lerXlsx } from './xlsx.js?v=20261210c';
-import { iniciarRede } from './fundo.js?v=20261210c';
-import { bmgApi } from './bmg-config.js?v=20261210c';
-import { blocoBmg } from './bmg.js?v=20261210c';
-import { nvApi } from './nv-config.js?v=20261210c';
+import { firebaseConfig } from './firebase-config.js?v=20261211a';
+import * as L from './logic.js?v=20261211a';
+import { lerXlsx } from './xlsx.js?v=20261211a';
+import { iniciarRede } from './fundo.js?v=20261211a';
+import { bmgApi } from './bmg-config.js?v=20261211a';
+import { blocoBmg } from './bmg.js?v=20261211a';
+import { nvApi } from './nv-config.js?v=20261211a';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
