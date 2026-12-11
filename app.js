@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261211a';
-import * as L from './logic.js?v=20261211a';
-import { lerXlsx } from './xlsx.js?v=20261211a';
-import { iniciarRede } from './fundo.js?v=20261211a';
-import { bmgApi } from './bmg-config.js?v=20261211a';
-import { blocoBmg } from './bmg.js?v=20261211a';
-import { nvApi } from './nv-config.js?v=20261211a';
+import { firebaseConfig } from './firebase-config.js?v=20261211b';
+import * as L from './logic.js?v=20261211b';
+import { lerXlsx } from './xlsx.js?v=20261211b';
+import { iniciarRede } from './fundo.js?v=20261211b';
+import { bmgApi } from './bmg-config.js?v=20261211b';
+import { blocoBmg } from './bmg.js?v=20261211b';
+import { nvApi } from './nv-config.js?v=20261211b';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -2094,6 +2094,46 @@ function cartaoLeadsManuais() {
     saida, h('div', { class: 'acoes' }, botao));
 }
 
+// Tela "Relacionar colunas": a pessoa diz qual coluna é o nome, o CPF, os telefones e a margem; o resto vai para a ficha com o nome original.
+function cartaoRelacionarColunas(cab, sug, escolha, aoMudar) {
+  const rotulo = (i) => L.limparTexto(cab[i]) || `Coluna ${i + 1}`;
+  const colunas = cab.map((_, i) => i).filter((i) => L.limparTexto(cab[i]));
+  const seletor = (valor, vazio) => h('select', {},
+    vazio ? h('option', { value: '-1', text: vazio, selected: valor < 0 }) : null,
+    colunas.map((i) => h('option', { value: String(i), text: rotulo(i), selected: i === valor })));
+  const aplicar = (extra) => aoMudar({ ...escolha, ...extra });
+  const semLargura = 'width:auto;flex:none;margin:0';
+  const usar = h('input', { type: 'checkbox', id: 'relacionar-colunas', checked: !!escolha.usar, style: semLargura });
+  usar.addEventListener('change', () => aplicar({ usar: usar.checked }));
+  const topo = h('label', { for: 'relacionar-colunas', style: 'display:flex;gap:8px;align-items:center;justify-content:flex-start;font-weight:600;margin:0 0 8px' }, usar, 'Relacionar as colunas eu mesmo');
+  if (!escolha.usar) {
+    return h('div', { class: 'cartao' }, topo,
+      h('p', { class: 'dica', text: sug.conhecido ? 'Esta planilha tem um formato que o painel já conhece e lê sozinho.' : 'Marque para escolher quais colunas são o nome, o CPF, os telefones e a margem. Todas as outras vão para a ficha do cliente com o nome da coluna.' }));
+  }
+  const nome = seletor(escolha.nome, escolha.nome < 0 ? 'Escolha…' : null);
+  const cpf = seletor(escolha.cpf, escolha.cpf < 0 ? 'Escolha…' : null);
+  const margem = seletor(escolha.margem, '— sem margem —');
+  nome.addEventListener('change', () => aplicar({ nome: Number(nome.value) }));
+  cpf.addEventListener('change', () => aplicar({ cpf: Number(cpf.value) }));
+  margem.addEventListener('change', () => aplicar({ margem: Number(margem.value) }));
+  const marcados = new Set(escolha.tels || []);
+  const ordemTel = [...colunas.filter((i) => marcados.has(i)), ...colunas.filter((i) => !marcados.has(i))]; // as marcadas primeiro
+  const caixas = ordemTel.map((i) => {
+    const c = h('input', { type: 'checkbox', checked: marcados.has(i), style: semLargura });
+    c.addEventListener('change', () => {
+      const novo = new Set(escolha.tels || []);
+      if (c.checked) novo.add(i); else novo.delete(i);
+      aplicar({ tels: colunas.filter((x) => novo.has(x)) }); // ordem da planilha: o primeiro que dá para discar é o principal
+    });
+    return h('label', { style: 'display:flex;gap:6px;align-items:center;justify-content:flex-start;padding:2px 0;margin:0;font-weight:400' }, c, rotulo(i));
+  });
+  return h('div', { class: 'cartao' }, topo,
+    h('div', { class: 'linha' }, campo('Nome do cliente', nome), campo('CPF', cpf), campo('Margem disponível', margem)),
+    h('label', { text: 'Telefones (marque todas as colunas que têm telefone)' }),
+    h('div', { style: 'max-height:190px;overflow:auto;border:1px solid var(--borda,#ddd);border-radius:8px;padding:6px 10px;margin-bottom:6px' }, caixas),
+    h('p', { class: 'dica', text: 'O primeiro telefone que dá para discar é o principal; os outros ficam como Telefone 2, 3… Todas as demais colunas vão para a ficha com o nome que têm na planilha. A escolha fica guardada para planilhas com as mesmas colunas.' }));
+}
+
 function viewImportar() {
   const produto = h('select', { required: true }, h('option', { value: '', text: 'Escolha…' }), produtosAtivos().map((p) => h('option', { value: p.id, text: p.nome })));
   const origem = h('input', { type: 'text', maxlength: '60', placeholder: 'Ex.: Base Saque Outubro, Campanha Instagram' });
@@ -2116,6 +2156,10 @@ function viewImportar() {
   origem.addEventListener('input', sugerirDestino);
   const saida = h('div', {});
   let preparado = null;
+  let escolhaMapa = null; // relacionar colunas: { usar, nome, cpf, margem, tels:[idx] } da planilha que está aberta
+  let chaveMapa = '';
+  const guardadoMapa = (chave) => { try { return JSON.parse(localStorage.getItem(`painel-mapa:${chave}`) || 'null'); } catch { return null; } };
+  const guardarMapa = (chave, e) => { try { localStorage.setItem(`painel-mapa:${chave}`, JSON.stringify(e)); } catch { /* sem armazenamento: só vale nesta tela */ } };
 
   let ultimaAssinatura = '';
   async function analisar() {
@@ -2130,6 +2174,7 @@ function viewImportar() {
     if (!estado.leadsPronto) { limpar(saida); saida.append(carregandoLogo('Aguarde: carregando os leads existentes…')); ultimaAssinatura = ''; return; }
     const novoConteudo = [];
     let novoPreparado = null;
+    let cartaoMapa = null; // tela de relacionar colunas (aparece também quando a leitura dá erro, para a pessoa corrigir)
     try {
       let linhas = await lerArquivoTabela(arq);
       let uniao = null;
@@ -2138,6 +2183,22 @@ function viewImportar() {
         linhas = uniao.linhas;
       }
       if (assinatura !== ultimaAssinatura) return; // outra análise começou depois desta
+      // relacionar colunas (não vale quando junta com o retorno do Nova Vida, que tem leitura própria)
+      let sugMapa = null;
+      let mapa = null;
+      if (!uniao) {
+        sugMapa = L.sugerirMapa(linhas, produto.value);
+        const chave = `${sugMapa.cabChave.length}:${sugMapa.cabChave.split('').reduce((a, c) => ((a * 31) + c.charCodeAt(0)) | 0, 7)}`;
+        if (chave !== chaveMapa || !escolhaMapa) {
+          chaveMapa = chave;
+          const salvo = guardadoMapa(chave);
+          const n = linhas[0].length;
+          const valido = salvo && [salvo.nome, salvo.cpf].every((i) => Number.isInteger(i) && i >= 0 && i < n);
+          escolhaMapa = valido ? salvo : { usar: !sugMapa.conhecido, nome: sugMapa.nome, cpf: sugMapa.cpf, margem: sugMapa.margem, tels: sugMapa.tels };
+        }
+        if (escolhaMapa.usar) mapa = L.montarMapa(escolhaMapa, sugMapa.pares);
+        cartaoMapa = () => cartaoRelacionarColunas(linhas[0], sugMapa, escolhaMapa, (nova) => { escolhaMapa = nova; guardarMapa(chaveMapa, nova); ultimaAssinatura = ''; analisar(); });
+      }
       const existentes = new Set(leadsLista().map((l) => l.id));
       // quando cada CPF entrou por último, por produto (sem data confiável = conta como "agora")
       const ultimaEntrada = new Map();
@@ -2160,10 +2221,11 @@ function viewImportar() {
         if (!atual || msDe(l) >= atual.ms) ultimoIdPorBase.set(k, { id: l.id, ms: msDe(l) });
       }
       const mapaIds = new Map([...ultimoIdPorBase].map(([k, v]) => [k, v.id]));
-      const r = L.prepararLeads(linhas, { produtoId: produto.value, loteId, origem: org, existentes, ultimaEntrada, atualizar: atualizarExist.checked, ultimoIdPorBase: mapaIds, semDocumento });
-      const opcoes = { produtoId: produto.value, loteId, origem: org, existentes, ultimaEntrada, atualizar: atualizarExist.checked, ultimoIdPorBase: mapaIds, semDocumento };
+      const opcoes = { produtoId: produto.value, loteId, origem: org, existentes, ultimaEntrada, atualizar: atualizarExist.checked, ultimoIdPorBase: mapaIds, semDocumento, mapa };
+      const r = L.prepararLeads(linhas, opcoes);
       novoPreparado = { ...r, loteId, origem: org, produtoId: produto.value, refazer: (retornoApi) => L.prepararLeads(linhas, { ...opcoes, retornoApi }) };
       const rs = r.resumo;
+      if (cartaoMapa) novoConteudo.push(cartaoMapa());
       novoConteudo.push(
         h('div', { class: 'cartao' },
           h('h3', { text: rs.validas || !rs.atualizar ? `${rs.validas} leads prontos para importar` : `${rs.atualizar} leads para atualizar` }),
@@ -2182,6 +2244,7 @@ function viewImportar() {
             h('button', { class: 'btn', disabled: !rs.validas && !rs.atualizar, text: [rs.validas ? `Importar ${rs.validas} leads` : '', rs.atualizar ? `Atualizar ${rs.atualizar}` : ''].filter(Boolean).join(' e '), onclick: (e) => importar(e.target) }))));
     } catch (err) {
       const dica = /NOME e CPF/.test(err.message || '') ? ' Se a planilha tem só CPF, use primeiro o passo 1 (higienizar no Nova Vida).' : '';
+      if (cartaoMapa) novoConteudo.push(cartaoMapa());
       novoConteudo.push(h('div', { class: 'erro', role: 'alert', text: (err.message || 'Não consegui ler o arquivo.') + dica }));
       ultimaAssinatura = '';
     }
@@ -2241,7 +2304,7 @@ function viewImportar() {
       for (const u of (p.atualizacoes || [])) {
         const velho = atual.get(u.id);
         if (!velho) continue;
-        const extrasNovos = { ...L.limparRotulosAntigos(velho.extras || {}, u.extras), ...u.extras }; // troca o nome cru da planilha (EMPRESTIMO, NASC…) pelo nome bonito
+        const extrasNovos = { ...(u.mapeado ? L.limparChavesDeImportacao(velho.extras) : L.limparRotulosAntigos(velho.extras || {}, u.extras)), ...u.extras }; // troca o nome cru da planilha (EMPRESTIMO, NASC…) pelo nome bonito
         const dados = { extras: extrasNovos, dadosAtualizadosEm: serverTimestamp() };
         if (nvStatus.has(u.cpf)) { dados.higienizadoEm = serverTimestamp(); dados.nvStatus = nvStatus.get(u.cpf); }
         if (u.telefone) dados.telefone = u.telefone;

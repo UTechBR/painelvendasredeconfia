@@ -550,10 +550,54 @@ const MS_DIA = 86400000;
 // ultimaEntrada: Map(idBase -> momento (ms) em que o CPF entrou por último nesse produto).
 // Dentro de DIAS_BLOQUEIO dias o CPF não entra de novo; depois disso entra como um lead novo
 // (id com sufixo do lote), sem apagar nem sobrescrever o lead antigo.
-export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = new Set(), ultimaEntrada = new Map(), agora = Date.now(), atualizar = false, ultimoIdPorBase = new Map(), retornoApi = new Map(), semDocumento = new Set() }) {
+
+// ---------- relacionar colunas (a pessoa escolhe nome, CPF, telefones e margem) ----------
+const FORMATOS_NO_MAPA = new Set(['data', 'dinheiro', 'cep']); // no mapa o nome da coluna fica como veio; só valor de data/dinheiro é ajeitado
+function extrasDoMapa(cab, cabNorm, col, mapa) {
+  const usados = new Set([col.nome, col.cpf, mapa.margem, ...mapa.tels.flatMap((t) => [t.tel, t.ddd])]);
+  const idxs = [];
+  cab.forEach((c, i) => { if (!usados.has(i) && limparTexto(c)) idxs.push(i); });
+  return idxs.slice(0, MAX_EXTRAS_MAPA).map((idx) => {
+    const g = ROTULOS_GENERICOS[cabNorm[idx]];
+    return { idx, rotulo: limparTexto(cab[idx]).slice(0, 40), formato: g && FORMATOS_NO_MAPA.has(g[1]) ? g[1] : null };
+  });
+}
+export const MAX_EXTRAS_MAPA = 60;
+
+// Sugestão de mapa para a tela: o que o painel achou sozinho e se o layout é um dos que ele já conhece bem.
+export function sugerirMapa(linhas, produtoId) {
+  const cab = linhas[0] || [];
+  const cabNorm = cab.map(normCab);
+  const col = detectarColunas(cab);
+  const pares = [];
+  if (col.tel >= 0) pares.push({ tel: col.tel, ddd: col.ddd });
+  (col.fones || []).forEach((f) => pares.push(f));
+  const margem = Math.max(cabNorm.indexOf('emprestimo'), cabNorm.indexOf('margem disponivel'), cabNorm.indexOf('margem'));
+  const perfil = PERFIS_PRODUTO[produtoId];
+  const casadas = perfil ? perfil.filter(([chave]) => cabNorm.includes(chave)).length : 0;
+  const conhecido = ehLayoutFornecedor(cabNorm) || ehLayoutTransferencia(cabNorm) || ehLayoutNv(cabNorm) || casadas >= 4;
+  return { nome: col.nome, cpf: col.cpf, margem, pares, tels: pares.map((p) => p.tel), conhecido, cabChave: cabNorm.join('|') };
+}
+
+// Escolha da tela (índices de coluna) -> mapa que o prepararLeads usa. Junta o DDD de uma coluna de telefone quando o painel achou o par.
+export function montarMapa(escolha, pares = []) {
+  return { nome: escolha.nome, cpf: escolha.cpf, margem: escolha.margem ?? -1, tels: (escolha.tels || []).map((t) => pares.find((p) => p.tel === t) || { tel: t, ddd: -1 }) };
+}
+
+// Ao atualizar um lead que já existe com um mapa: tira o que uma importação anterior pôs com nome "bonito", para não ficar duplicado.
+export function limparChavesDeImportacao(extras) {
+  const bonitos = new Set(Object.values(ROTULOS_GENERICOS).map((g) => g[0]).concat(['Margem', 'Margem disponível']));
+  const r = {};
+  for (const [k, v] of Object.entries(extras || {})) if (!bonitos.has(k) && !/^Telefone \d+$/.test(k)) r[k] = v;
+  return r;
+}
+
+export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = new Set(), ultimaEntrada = new Map(), agora = Date.now(), atualizar = false, ultimoIdPorBase = new Map(), retornoApi = new Map(), semDocumento = new Set(), mapa = null }) {
   if (!linhas.length) throw new Error('A planilha está vazia.');
   const cab = linhas[0];
-  const col = detectarColunas(cab);
+  let col = detectarColunas(cab);
+  // mapa = a pessoa escolheu quais colunas são nome, CPF, telefone(s) e margem; todo o resto vai para a ficha com o nome da coluna
+  if (mapa) col = { ...col, nome: mapa.nome, cpf: mapa.cpf, tel: mapa.tels[0]?.tel ?? -1, ddd: mapa.tels[0]?.ddd ?? -1, tel2: -1, ddd2: -1, fones: mapa.tels.slice(1) };
   if (col.nome < 0 || col.cpf < 0) {
     throw new Error('Não encontrei as colunas NOME e CPF na primeira linha da planilha.');
   }
@@ -561,12 +605,12 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
   const cabNorm = cab.map(normCab);
   // produto conhecido: guarda só as colunas úteis dele, com nome e formato amigáveis
   const colunasPerfil = perfil ? perfil.map(([chave, rotulo, formato]) => ({ idx: cabNorm.indexOf(chave), rotulo, formato })).filter((c) => c.idx >= 0 && c.idx !== col.nome && c.idx !== col.cpf && c.idx !== col.tel && c.idx !== col.ddd) : [];
-  const layoutForn = ehLayoutFornecedor(cabNorm);
-  const layoutTransf = !layoutForn && ehLayoutTransferencia(cabNorm);
-  const layoutNv = (layoutForn || !colunasPerfil.length) && ehLayoutNv(cabNorm);
-  const extrasUsados = layoutForn || layoutTransf ? [] : colunasPerfil.length ? colunasPerfil : layoutNv ? [] : [...col.extras].sort((a, b) => (ROTULOS_GENERICOS[cabNorm[a]] ? 0 : 1) - (ROTULOS_GENERICOS[cabNorm[b]] ? 0 : 1)).slice(0, MAX_EXTRAS).map((idx) => { const g = ROTULOS_GENERICOS[cabNorm[idx]]; return { idx, rotulo: g ? g[0] : limparTexto(cab[idx]).slice(0, 40), formato: g ? g[1] : null }; });
+  const layoutForn = !mapa && ehLayoutFornecedor(cabNorm);
+  const layoutTransf = !mapa && !layoutForn && ehLayoutTransferencia(cabNorm);
+  const layoutNv = !mapa && (layoutForn || !colunasPerfil.length) && ehLayoutNv(cabNorm);
+  const extrasUsados = mapa ? extrasDoMapa(cab, cabNorm, col, mapa) : layoutForn || layoutTransf ? [] : colunasPerfil.length ? colunasPerfil : layoutNv ? [] : [...col.extras].sort((a, b) => (ROTULOS_GENERICOS[cabNorm[a]] ? 0 : 1) - (ROTULOS_GENERICOS[cabNorm[b]] ? 0 : 1)).slice(0, MAX_EXTRAS).map((idx) => { const g = ROTULOS_GENERICOS[cabNorm[idx]]; return { idx, rotulo: g ? g[0] : limparTexto(cab[idx]).slice(0, 40), formato: g ? g[1] : null }; });
   // coluna EMPRESTIMO ou Margem_Disponivel = valor da margem do cliente: vira "Margem" (R$) na ficha, em vez de um número solto
-  const iMargem = layoutForn || layoutTransf ? -1 : Math.max(cabNorm.indexOf('emprestimo'), cabNorm.indexOf('margem disponivel'));
+  const iMargem = mapa ? mapa.margem : layoutForn || layoutTransf ? -1 : Math.max(cabNorm.indexOf('emprestimo'), cabNorm.indexOf('margem disponivel'));
   if (iMargem >= 0) { const k = extrasUsados.findIndex((e) => e.idx === iMargem); if (k >= 0) extrasUsados.splice(k, 1); }
   const leads = [];
   const ignorados = [];
@@ -656,7 +700,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
       if (fonesApi.some((t) => t.wa && t.n === telefone)) extras['WhatsApp (telefone 1)'] = 'Sim'; else delete extras['WhatsApp (telefone 1)'];
     }
     if (paraAtualizar) {
-      atualizacoes.push({ id: ultimoIdPorBase.get(idBase) || idBase, cpf, nome, telefone, extras });
+      atualizacoes.push({ id: ultimoIdPorBase.get(idBase) || idBase, cpf, nome, telefone, extras, mapeado: !!mapa });
       resumo.atualizar++;
       continue;
     }
@@ -670,7 +714,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
     porId.set(id, lead);
     resumo.validas++;
   }
-  return { atualizacoes, colunas: { nome: cab[col.nome], cpf: cab[col.cpf], tel: col.tel >= 0 ? (col.ddd >= 0 ? `${cab[col.ddd]} + ${cab[col.tel]}` : cab[col.tel]) : null, extras: layoutForn || layoutTransf || layoutNv ? Object.keys(leads[0]?.extras || {}).length : extrasUsados.length }, leads, ignorados, resumo };
+  return { mapeado: !!mapa, atualizacoes, colunas: { nome: cab[col.nome], cpf: cab[col.cpf], tel: col.tel >= 0 ? (col.ddd >= 0 ? `${cab[col.ddd]} + ${cab[col.tel]}` : cab[col.tel]) : null, extras: layoutForn || layoutTransf || layoutNv ? Object.keys(leads[0]?.extras || {}).length : extrasUsados.length }, leads, ignorados, resumo };
 }
 
 // ---------- estrutura (planilha de funcionários) ----------
