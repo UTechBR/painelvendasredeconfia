@@ -847,11 +847,14 @@ export function fatiarDistribuicao(leadsPorProduto, plano, ordemAlvos) {
 }
 
 // ---------- indicações ----------
-// obrigatorias: quantas indicações precisam estar preenchidas (CLT: 1; os outros produtos: todas).
+// obrigatorias: quantas indicações precisam estar preenchidas (CLT e CNC: nenhuma; os outros produtos: todas).
 // As demais podem ficar totalmente em branco; se começar a preencher uma, ela precisa estar completa.
 export const INDICACOES_OBRIGATORIAS_CLT = 0;
-export const obrigatoriasIndicacao = (produtoId) => (produtoId === 'clt' ? INDICACOES_OBRIGATORIAS_CLT : TOTAL_INDICACOES);
-// cpfOpcional (CLT): a indicação pode ir só com o nome; se o CPF for preenchido, precisa ser válido.
+// Produtos em que a indicação é opcional para fechar a venda (os demais exigem as 3).
+export const PRODUTOS_INDICACAO_OPCIONAL = ['clt', 'cnc'];
+export const indicacaoOpcional = (produtoId) => PRODUTOS_INDICACAO_OPCIONAL.includes(produtoId);
+export const obrigatoriasIndicacao = (produtoId) => (indicacaoOpcional(produtoId) ? INDICACOES_OBRIGATORIAS_CLT : TOTAL_INDICACOES);
+// cpfOpcional (CLT e CNC): a indicação pode ir só com o nome; se o CPF for preenchido, precisa ser válido.
 export function validarIndicacoes(lista, cpfCliente, obrigatorias = TOTAL_INDICACOES, cpfOpcional = false) {
   const erros = [];
   const itens = [];

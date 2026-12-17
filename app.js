@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261211b';
-import * as L from './logic.js?v=20261211b';
-import { lerXlsx } from './xlsx.js?v=20261211b';
-import { iniciarRede } from './fundo.js?v=20261211b';
-import { bmgApi } from './bmg-config.js?v=20261211b';
-import { blocoBmg } from './bmg.js?v=20261211b';
-import { nvApi } from './nv-config.js?v=20261211b';
+import { firebaseConfig } from './firebase-config.js?v=20261217a';
+import * as L from './logic.js?v=20261217a';
+import { lerXlsx } from './xlsx.js?v=20261217a';
+import { iniciarRede } from './fundo.js?v=20261217a';
+import { bmgApi } from './bmg-config.js?v=20261217a';
+import { blocoBmg } from './bmg.js?v=20261217a';
+import { nvApi } from './nv-config.js?v=20261217a';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -1216,7 +1216,7 @@ function abrirFicha(leadId, opcoes = {}) {
     h('p', { class: 'dica', text: 'Na hora marcada o painel mostra um aviso (com o painel aberto no navegador, mesmo em outra aba).' }));
   const textoStatus = h('p', { class: 'dica', 'aria-live': 'polite' });
   const obrigIndic = L.obrigatoriasIndicacao(lead.produtoId);
-  const cpfOpc = lead.produtoId === 'clt'; // CLT: o CPF da indicação é opcional
+  const cpfOpc = L.indicacaoOpcional(lead.produtoId); // CLT e CNC: indicação opcional e CPF da indicação opcional
   const itensInd = Array.from({ length: L.TOTAL_INDICACOES }, (_, i) => {
     const ex = (lead.indicacoes || [])[i] || {};
     return {
