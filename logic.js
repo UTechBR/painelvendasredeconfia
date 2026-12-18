@@ -615,7 +615,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
   const leads = [];
   const ignorados = [];
   const vistos = new Set();
-  const resumo = { lidas: 0, validas: 0, cpfInvalido: 0, semNome: 0, duplicadasNoArquivo: 0, jaExistem: 0, ofertasUnidas: 0, reentradas: 0, atualizar: 0 };
+  const resumo = { lidas: 0, validas: 0, cpfInvalido: 0, semNome: 0, semTelefone: 0, duplicadasNoArquivo: 0, jaExistem: 0, ofertasUnidas: 0, reentradas: 0, atualizar: 0 };
   const atualizacoes = []; // leads que já estão na base e só recebem dados novos (status, obs e consultor ficam)
   const porId = new Map();
 
@@ -698,6 +698,12 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
       for (const k of Object.keys(extras)) if (/^Telefone \d+$/.test(k)) delete extras[k];
       todos.slice(1, MAX_TELEFONES).forEach((f, i) => { extras[`Telefone ${i + 2}`] = formatarTelefone(f); });
       if (fonesApi.some((t) => t.wa && t.n === telefone)) extras['WhatsApp (telefone 1)'] = 'Sim'; else delete extras['WhatsApp (telefone 1)'];
+    }
+    // linha sem nenhum telefone não sobe como lead novo (quem já está na base só recebe os dados novos)
+    if (!paraAtualizar && !telefone && !extras['Telefone (sem DDD)']) {
+      vistos.delete(id);
+      resumo.semTelefone++; ignorados.push({ linha: i + 1, motivo: 'sem telefone' });
+      continue;
     }
     if (paraAtualizar) {
       atualizacoes.push({ id: ultimoIdPorBase.get(idBase) || idBase, cpf, nome, telefone, extras, mapeado: !!mapa });

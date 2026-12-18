@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261217b';
-import * as L from './logic.js?v=20261217b';
-import { lerXlsx } from './xlsx.js?v=20261217b';
-import { iniciarRede } from './fundo.js?v=20261217b';
-import { bmgApi } from './bmg-config.js?v=20261217b';
-import { blocoBmg } from './bmg.js?v=20261217b';
-import { nvApi } from './nv-config.js?v=20261217b';
+import { firebaseConfig } from './firebase-config.js?v=20261218a';
+import * as L from './logic.js?v=20261218a';
+import { lerXlsx } from './xlsx.js?v=20261218a';
+import { iniciarRede } from './fundo.js?v=20261218a';
+import { bmgApi } from './bmg-config.js?v=20261218a';
+import { blocoBmg } from './bmg.js?v=20261218a';
+import { nvApi } from './nv-config.js?v=20261218a';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -2233,6 +2233,7 @@ function viewImportar() {
           h('ul', {},
             uniao ? h('li', { text: `${uniao.resumo.comRetorno} com retorno do Nova Vida, ${uniao.resumo.semRetorno} sem retorno (entram só com os dados do fornecedor)${uniao.resumo.soNoRetorno ? `; ${uniao.resumo.soNoRetorno} CPF(s) do Nova Vida não estão na planilha do fornecedor (ignorados)` : ''}` }) : null,
             rs.cpfInvalido ? h('li', { text: `${rs.cpfInvalido} com CPF inválido (ignorados)` }) : null,
+            rs.semTelefone ? h('li', { text: `${rs.semTelefone} sem nenhum telefone (não sobem)` }) : null,
             rs.semNome ? h('li', { text: `${rs.semNome} sem nome (ignorados)` }) : null,
             rs.duplicadasNoArquivo ? h('li', { text: `${rs.duplicadasNoArquivo} CPF repetido no arquivo (ignorados)` }) : null,
             rs.ofertasUnidas ? h('li', { text: `${rs.ofertasUnidas} linha(s) com CPF repetido: as ofertas foram unidas no mesmo lead` }) : null,
