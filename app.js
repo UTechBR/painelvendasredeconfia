@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261218a';
-import * as L from './logic.js?v=20261218a';
-import { lerXlsx } from './xlsx.js?v=20261218a';
-import { iniciarRede } from './fundo.js?v=20261218a';
-import { bmgApi } from './bmg-config.js?v=20261218a';
-import { blocoBmg } from './bmg.js?v=20261218a';
-import { nvApi } from './nv-config.js?v=20261218a';
+import { firebaseConfig } from './firebase-config.js?v=20261218b';
+import * as L from './logic.js?v=20261218b';
+import { lerXlsx } from './xlsx.js?v=20261218b';
+import { iniciarRede } from './fundo.js?v=20261218b';
+import { bmgApi } from './bmg-config.js?v=20261218b';
+import { blocoBmg } from './bmg.js?v=20261218b';
+import { nvApi } from './nv-config.js?v=20261218b';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -1450,7 +1450,7 @@ function viewDistribuir() {
   pool.forEach((l) => { disp[l.produtoId] = (disp[l.produtoId] || 0) + 1; });
   const colunas = estado.produtos.filter((p) => disp[p.id]);
   const alvos = modo === 'lojas'
-    ? lojasAtivas().filter((l) => l.id !== fonte).map((l) => ({ id: l.id, nome: l.nome, sub: supervisorDaLoja(l.id)?.nome || 'sem supervisor' }))
+    ? lojasAtivas().filter((l) => l.id !== fonte).map((l) => ({ id: l.id, nome: l.nome, sub: supervisorDaLoja(l.id)?.nome || 'sem supervisor', loja: l }))
     : consultoresDaLoja(lojaAlvo).map((u) => ({ id: u.id, nome: nomeVendedor(u), sub: '' }));
 
   const quadro = verTudo() ? h('div', {}, ehAdmin() ? quadroGerente() : null, quadroPendencias()) : null;
@@ -1499,7 +1499,7 @@ function viewDistribuir() {
       const sobra = disp[p.id] - soma[p.id];
       sobraRodape.get(p.id).textContent = sobra;
       if (sobra < 0) erro = true;
-      alvos.forEach((a) => celulas.get(`${a.id}|${p.id}`).classList.toggle('acima', sobra < 0));
+      alvos.forEach((a) => celulas.get(`${a.id}|${p.id}`)?.classList.toggle('acima', sobra < 0));
     });
     alvos.forEach((a) => { totaisLinha.get(a.id).textContent = colunas.reduce((s, p) => s + valorCelula(a.id, p.id), 0); });
     botaoEnviar.disabled = erro || total === 0;
@@ -1512,6 +1512,8 @@ function viewDistribuir() {
     h('tbody', {}, alvos.map((a) => h('tr', {},
       h('td', {}, a.nome, a.sub ? h('div', { class: 'dica', text: `Supervisor: ${a.sub}` }) : null),
       colunas.map((p) => {
+        // loja que só recebe alguns produtos (ex.: só CNC) não recebe os outros
+        if (a.loja && !L.lojaAceita(a.loja, p.id)) return h('td', { class: 'num', title: 'Essa loja não recebe esse produto' }, h('span', { class: 'dica', text: '—' }));
         const inp = h('input', {
           type: 'number', min: '0', max: String(disp[p.id]), step: '1', value: valorCelula(a.id, p.id) || '', inputmode: 'numeric',
           'aria-label': `${a.nome}: ${p.nome}`,
@@ -1533,7 +1535,9 @@ function viewDistribuir() {
     },
   });
   function dividirPara(p) {
-    L.dividirIgual(disp[p.id], alvos.length).forEach((q, i) => { (d.plano[alvos[i].id] ??= {})[p.id] = q; });
+    const quem = alvos.filter((a) => !a.loja || L.lojaAceita(a.loja, p.id));
+    if (!quem.length) return;
+    L.dividirIgual(disp[p.id], quem.length).forEach((q, i) => { (d.plano[quem[i].id] ??= {})[p.id] = q; });
   }
   const zerar = h('button', { class: 'btn sec', text: 'Zerar', onclick: () => { d.plano = {}; renderConteudo(); } });
 
@@ -2028,6 +2032,59 @@ function cartaoLimparFila() {
     h('div', { class: 'linha' }, de.c, para.c), resumo, h('div', { class: 'acoes' }, botao));
 }
 
+// Tira de uma loja os leads de produto que ela não recebe (ex.: Pará de Minas só CNC) e divide entre as outras lojas que recebem o produto (só admin).
+function cartaoForaDaLoja() {
+  if (!ehAdmin()) return null;
+  const restritas = estado.lojas.filter((l) => l.ativo !== false && Array.isArray(l.produtos) && l.produtos.length);
+  if (!restritas.length) return h('div', { class: 'cartao' }, h('h3', { text: 'Leads de produto que a loja não recebe' }),
+    h('p', { class: 'dica', text: 'Nenhuma loja está limitada a alguns produtos. Em Cadastros > Lojas > Editar, marque os produtos que a loja recebe; depois volte aqui para tirar os leads que já estão nela.' }));
+  const achar = estado.lojas.find((l) => /para-de-minas/.test(L.slug(l.nome)) && restritas.includes(l));
+  const sel = h('select', {}, restritas.map((l) => h('option', { value: l.id, text: l.nome, selected: achar ? l.id === achar.id : false })));
+  const resumo = h('div', {});
+  const botao = h('button', { class: 'btn', text: 'Passar para as outras lojas' });
+  const calcular = () => {
+    const loja = estado.lojas.find((l) => l.id === sel.value);
+    const fora = loja ? L.leadsForaDaLoja(leadsLista(), loja) : [];
+    const { destinos, semDestino } = loja ? L.redistribuirLeads(fora, lojasAtivas(), loja.id) : { destinos: [], semDestino: [] };
+    return { loja, fora, destinos, semDestino };
+  };
+  const atualizar = () => {
+    limpar(resumo);
+    if (!estado.leadsPronto) { resumo.append(h('p', { class: 'dica', text: 'Carregando os leads…' })); botao.disabled = true; return; }
+    const { loja, fora, destinos, semDestino } = calcular();
+    const comCons = fora.filter((l) => l.consultorId).length;
+    const porProd = {};
+    fora.forEach((l) => { porProd[nomeProduto(l.produtoId)] = (porProd[nomeProduto(l.produtoId)] || 0) + 1; });
+    resumo.append(...[h('p', {}, `${loja?.nome || ''} recebe só: ${(loja?.produtos || []).map((id) => nomeProduto(id)).join(', ')}.`),
+      h('p', {}, fora.length ? `Aguardando contato (Não contatado) de outros produtos: ${fora.length} (${Object.entries(porProd).map(([k, v]) => `${k}: ${v}`).join(', ')}). ${comCons ? `${comCons} ${comCons === 1 ? 'já está' : 'já estão'} com consultor e ${comCons === 1 ? 'volta' : 'voltam'} para a fila da loja nova.` : ''}` : 'Nenhum lead de outro produto aguardando contato nessa loja.'),
+      semDestino.length ? h('div', { class: 'erro', role: 'alert', text: `${semDestino.length} lead(s) não têm nenhuma outra loja que receba o produto e ficam onde estão.` }) : null,
+      h('p', { class: 'dica', text: 'Quem já está em conversa, com proposta, vendido ou perdido não é mexido, nem os leads de indicação.' })].filter(Boolean));
+    botao.disabled = !destinos.length;
+  };
+  sel.addEventListener('change', atualizar);
+  botao.addEventListener('click', async () => {
+    const { loja, destinos } = calcular();
+    if (!loja || !destinos.length) return;
+    const porLoja = {};
+    destinos.forEach((x) => { porLoja[nomeLoja(x.lojaId)] = (porLoja[nomeLoja(x.lojaId)] || 0) + 1; });
+    const texto = `Passar ${destinos.length} leads de ${loja.nome} para: ${Object.entries(porLoja).map(([k, v]) => `${k} (${v})`).join(', ')}. Eles voltam como "Não contatado", sem consultor, na fila da loja nova.`;
+    if (!(await confirmar('Passar leads para as outras lojas', texto, 'Passar leads'))) return;
+    botao.disabled = true;
+    try {
+      await gravarEmLotes(destinos.map((x) => [doc(db, 'leads', x.id), { lojaId: x.lojaId, enviadoEm: serverTimestamp(), consultorId: null, lojasPassadas: [] }, 'update']));
+      aviso(`Pronto: ${destinos.length} leads passaram para as outras lojas.`);
+    } catch (e) {
+      console.error('fora da loja', e?.code || e);
+      aviso('Parou no meio. Abra de novo e repita: o que já foi passado continua passado.', 'erro');
+    }
+    atualizar();
+  });
+  atualizar();
+  return h('div', { class: 'cartao' }, h('h3', { text: 'Leads de produto que a loja não recebe' }),
+    h('p', { class: 'dica', text: 'Para lojas limitadas a alguns produtos: passa os leads de outros produtos que estão aguardando contato para as outras lojas que recebem aquele produto, dividindo igual.' }),
+    campo('Loja', sel), resumo, h('div', { class: 'acoes' }, botao));
+}
+
 // Cadastro manual de leads (só admin): digita CPF, nome e telefone e escolhe a loja que recebe.
 function cartaoLeadsManuais() {
   if (!ehAdmin()) return null;
@@ -2067,6 +2124,7 @@ function cartaoLeadsManuais() {
     if (problemas.length) saida.append(h('div', { class: 'erro', role: 'alert' }, h('div', { text: 'Corrija e tente de novo (nada foi cadastrado):' }), h('ul', {}, problemas.slice(0, 20).map((x) => h('li', { text: x })))));
     if (problemas.length || !novos.length) { if (!novos.length && !problemas.length) aviso('Digite pelo menos um lead.', 'erro'); return; }
     const nomeLoja = loja.value ? estado.lojas.find((l) => l.id === loja.value)?.nome : '';
+    if (loja.value && !L.lojaAceita(estado.lojas.find((l) => l.id === loja.value), produto.value)) { aviso('Essa loja não recebe esse produto. Escolha outra loja.', 'erro'); return; }
     if (!(await confirmar('Cadastrar leads', `Cadastrar ${novos.length} lead(s) ${nomeLoja ? `direto na loja ${nomeLoja}` : 'na base geral, sem loja'}?`, 'Cadastrar'))) return;
     botao.disabled = true;
     try {
@@ -2290,8 +2348,9 @@ function viewImportar() {
         botao.textContent = textoBotao;
       }
       const nomeLote = `${nomeProduto(p.produtoId)} · ${p.origem} · ${agoraBr()}`;
-      const lojaIds = lojasAtivas().map((x) => x.id);
-      if (destino.value === '*' && !lojaIds.length) { aviso('Não há loja ativa para receber os leads.', 'erro'); botao.disabled = false; return; }
+      const lojaIds = L.lojasQueAceitam(lojasAtivas(), p.produtoId).map((x) => x.id);
+      if (destino.value === '*' && !lojaIds.length) { aviso('Não há loja ativa que receba esse produto.', 'erro'); botao.disabled = false; return; }
+      if (destino.value && destino.value !== '*' && !L.lojaAceita(estado.lojas.find((x) => x.id === destino.value), p.produtoId)) { aviso('Essa loja não recebe esse produto. Escolha outra loja ou divida entre as lojas.', 'erro'); botao.disabled = false; return; }
       const lojaDe = L.destinoDosLeads(p.leads.length, destino.value, lojaIds);
       const direto = Boolean(destino.value);
       const ops = [[doc(db, 'lotes', p.loteId), { nome: nomeLote, produtoId: p.produtoId, origem: p.origem, total: p.leads.length, criadoEm: serverTimestamp(), criadoPor: estado.me.nome }, 'set']];
@@ -2396,7 +2455,7 @@ function viewImportar() {
 
   estado.importarEmUso = false;
   [produto, origem, arquivo, arquivoNv, destino, atualizarExist, liberarApagados].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
-  return h('div', {}, cartaoPlura(), cartaoLimparFila(), cartaoLeadsManuais(), h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
+  return h('div', {}, cartaoPlura(), cartaoLimparFila(), cartaoForaDaLoja(), cartaoLeadsManuais(), h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
     h('p', { class: 'dica', text: 'Suba a planilha do fornecedor (ou só os CPFs). Eu tiro os inválidos, os repetidos e quem já está na base, e te dou a lista de CPFs para o Nova Vida.' }),
     campo('Planilha do fornecedor ou lista de CPFs (.xlsx ou .csv)', arqCpfs), saidaCpfs),
   h('div', { class: 'cartao' }, h('h2', { text: 'Passo 2 · Importar leads' }),
@@ -2627,6 +2686,10 @@ function viewCadastros() {
     const horasAtuais = L.horasExpiracao(item);
     const horas = h('input', { type: 'number', min: '0', max: '720', step: '1', inputmode: 'numeric', value: String(horasAtuais) });
     const mensagem = h('textarea', { maxlength: '500', rows: '4', placeholder: L.MENSAGEM_PADRAO, value: item.mensagem || '' });
+    // loja: quais produtos ela recebe (nenhum marcado = recebe todos)
+    const marcados = new Set(Array.isArray(item.produtos) ? item.produtos : []);
+    const caixasProd = estado.produtos.map((pr) => ({ pr, cx: h('input', { type: 'checkbox', checked: marcados.has(pr.id), style: 'width:auto;flex:none;margin:0' }) }));
+    const listaProd = h('div', { style: 'display:grid;gap:6px' }, caixasProd.map(({ pr, cx }) => h('label', { style: 'display:flex;gap:8px;align-items:center;font-weight:normal' }, cx, pr.nome)));
     const erro = h('div', { class: 'erro', hidden: true, role: 'alert' });
     const salvar = h('button', { class: 'btn', text: 'Salvar' });
     let m;
@@ -2639,19 +2702,22 @@ function viewCadastros() {
       const h2 = Number(horas.value);
       if (colecao === 'produtos' && (horas.value === '' || !Number.isInteger(h2) || h2 < 0 || h2 > 720)) { erro.textContent = 'Informe as horas com um número de 0 a 720 (0 = não expira).'; erro.hidden = false; return; }
       const msgNova = String(mensagem.value).trim().slice(0, 500);
-      if (n === item.nome && (colecao !== 'produtos' || (h2 === horasAtuais && msgNova === (item.mensagem || '')))) { m.fechar(); return; }
+      const prodsNovos = caixasProd.filter(({ cx }) => cx.checked).map(({ pr }) => pr.id);
+      const prodsIguais = JSON.stringify([...prodsNovos].sort()) === JSON.stringify([...(Array.isArray(item.produtos) ? item.produtos : [])].sort());
+      if (n === item.nome && (colecao !== 'produtos' || (h2 === horasAtuais && msgNova === (item.mensagem || ''))) && (colecao !== 'lojas' || prodsIguais)) { m.fechar(); return; }
       salvar.disabled = true;
-      try { await updateDoc(doc(db, colecao, item.id), colecao === 'produtos' ? { nome: n, expiraHoras: h2, mensagem: msgNova } : { nome: n }); m.fechar(); aviso(colecao === 'produtos' ? 'Produto atualizado.' : 'Nome atualizado.'); } catch (e) {
+      try { await updateDoc(doc(db, colecao, item.id), colecao === 'produtos' ? { nome: n, expiraHoras: h2, mensagem: msgNova } : colecao === 'lojas' ? { nome: n, produtos: prodsNovos } : { nome: n }); m.fechar(); aviso(colecao === 'produtos' ? 'Produto atualizado.' : colecao === 'lojas' ? 'Loja atualizada.' : 'Nome atualizado.'); } catch (e) {
         console.error('editar', e?.code || e); erro.textContent = 'Não consegui salvar. Tente de novo.'; erro.hidden = false; salvar.disabled = false;
       }
     });
     m = abrirModal(`Editar ${rotulo}`, h('div', {}, campo('Nome', nome, 'Só muda o nome que aparece na tela. Os leads e o histórico continuam ligados.'),
       colecao === 'produtos' ? campo('Expira sem contato (horas)', horas, 'Lead com consultor que ficar "Não contatado" por mais que isso vai para Perdido (Expirado). 0 = não expira.') : null,
+      colecao === 'lojas' ? campo('Produtos que a loja recebe', listaProd, 'Marque só os produtos que essa loja recebe nas distribuições. Nenhum marcado = recebe todos. Para tirar os leads que já estão nela, use o cartão "Leads de produto que a loja não recebe" na tela Importar.') : null,
       colecao === 'produtos' ? campo('Mensagem pronta de WhatsApp', mensagem, 'É o texto que abre no WhatsApp quando o vendedor clica em WhatsApp na ficha. Use {nome}, {vendedor}, {loja} e {produto}. Vazio = mensagem padrão.') : null,
       erro, h('div', { class: 'acoes' }, salvar)));
   };
   const lista = (colecao, itens, rotulo) => h('ul', { style: 'list-style:none;padding:0;margin:12px 0 0' }, itens.map((i) => h('li', { style: 'display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--linha)' },
-    h('span', { style: 'flex:1' }, i.nome, colecao === 'produtos' && L.horasExpiracao(i) ? h('small', { class: 'dica', text: ` · expira sem contato em ${L.horasExpiracao(i)} h` }) : null), h('span', { class: `tag ${i.ativo === false ? 'perdido' : 'venda'}`, text: i.ativo === false ? 'Inativo' : 'Ativo' }),
+    h('span', { style: 'flex:1' }, i.nome, colecao === 'produtos' && L.horasExpiracao(i) ? h('small', { class: 'dica', text: ` · expira sem contato em ${L.horasExpiracao(i)} h` }) : null, colecao === 'lojas' && Array.isArray(i.produtos) && i.produtos.length ? h('small', { class: 'dica', text: ` · recebe só: ${i.produtos.map((id) => nomeProduto(id)).join(', ')}` }) : null), h('span', { class: `tag ${i.ativo === false ? 'perdido' : 'venda'}`, text: i.ativo === false ? 'Inativo' : 'Ativo' }),
     h('button', { class: 'btn sec peq', onclick: () => editar(colecao, i, rotulo), text: 'Editar' }),
     h('button', { class: 'btn sec peq', onclick: () => alternar(colecao, i), text: i.ativo === false ? 'Ativar' : 'Desativar' }))));
   return h('div', {},

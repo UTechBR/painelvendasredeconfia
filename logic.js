@@ -818,6 +818,29 @@ export function destinoDosLeads(total, destino, lojaIds) {
   return quant.flatMap((q, i) => Array(q).fill(lojaIds[i]));
 }
 
+// Loja que só recebe alguns produtos (ex.: só CNC): loja.produtos = ['cnc']. Vazio ou ausente = recebe todos.
+export const lojaAceita = (loja, produtoId) => { const p = loja?.produtos; return !Array.isArray(p) || p.length === 0 || p.includes(produtoId); };
+export const lojasQueAceitam = (lojas, produtoId) => lojas.filter((l) => lojaAceita(l, produtoId));
+
+// Leads de uma loja que ela não recebe mais (produto fora da lista) e que ainda esperam contato: saem para as outras lojas.
+// Indicação não sai (pertence à venda da loja). Divide igual, por produto, entre as lojas ativas que recebem o produto.
+export function leadsForaDaLoja(leads, loja) {
+  return leads.filter((l) => !l.indicacao && l.lojaId === loja.id && l.status === 'novo' && !lojaAceita(loja, l.produtoId));
+}
+export function redistribuirLeads(leads, lojasAtivasLista, deLojaId) {
+  const porProduto = new Map();
+  for (const l of leads) { if (!porProduto.has(l.produtoId)) porProduto.set(l.produtoId, []); porProduto.get(l.produtoId).push(l); }
+  const destinos = [];
+  const semDestino = [];
+  let giro = 0; // o rodízio continua de um produto para o outro
+  for (const [produtoId, lista] of porProduto) {
+    const alvos = lojasAtivasLista.filter((x) => x.id !== deLojaId && x.ativo !== false && lojaAceita(x, produtoId));
+    if (!alvos.length) { semDestino.push(...lista); continue; }
+    lista.forEach((l) => { destinos.push({ id: l.id, lojaId: alvos[giro++ % alvos.length].id, produtoId }); });
+  }
+  return { destinos, semDestino };
+}
+
 export function dividirIgual(total, partes) {
   if (partes <= 0) return [];
   const base = Math.floor(total / partes);
