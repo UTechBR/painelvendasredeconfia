@@ -58,7 +58,8 @@ export function tituloNome(s) {
 export function normalizarCpf(valor) {
   let d = soDigitos(valor);
   // o Excel come o zero à esquerda quando o CPF vira número
-  if (d.length >= 9 && d.length < 11) d = d.padStart(11, '0');
+  // (CPF com poucos dígitos é CPF que começa com vários zeros; quem não fecha na conta do dígito verificador continua inválido)
+  if (d.length >= 4 && d.length < 11) d = d.padStart(11, '0');
   return d;
 }
 
