@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261222j';
-import * as L from './logic.js?v=20261222j';
-import { lerXlsx } from './xlsx.js?v=20261222j';
-import { iniciarRede } from './fundo.js?v=20261222j';
-import { bmgApi } from './bmg-config.js?v=20261222j';
-import { blocoBmg } from './bmg.js?v=20261222j';
-import { nvApi } from './nv-config.js?v=20261222j';
+import { firebaseConfig } from './firebase-config.js?v=20261222k';
+import * as L from './logic.js?v=20261222k';
+import { lerXlsx } from './xlsx.js?v=20261222k';
+import { iniciarRede } from './fundo.js?v=20261222k';
+import { bmgApi } from './bmg-config.js?v=20261222k';
+import { blocoBmg } from './bmg.js?v=20261222k';
+import { nvApi } from './nv-config.js?v=20261222k';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -2649,7 +2649,8 @@ function viewEquipe() {
     h('td', {}, h('span', { class: `tag ${u.ativo ? 'venda' : 'perdido'}`, text: u.ativo ? 'Ativo' : 'Inativo' }), u.mustChange ? [' ', h('span', { class: 'tag alerta', text: 'Não entrou ainda' })] : null),
     h('td', { text: textoUltimoAcesso(u) }),
     h('td', {}, L.podeGerenciar({ ...me, ativo: true }, u) ? h('button', { class: 'btn sec peq', onclick: () => redefinirSenha(u), text: 'Redefinir senha' }) : null,
-      ehAdmin() ? [' ', h('button', { class: 'btn sec peq', onclick: () => abrirEditarUsuario(u), text: 'Editar' }), ' ', h('button', { class: 'btn sec peq', onclick: () => alternarAtivo(u), text: u.ativo ? 'Desativar' : 'Ativar' })] : null)));
+      ehAdmin() ? [' ', h('button', { class: 'btn sec peq', onclick: () => abrirEditarUsuario(u), text: 'Editar' })] : null,
+      L.podeGerenciar({ ...me, ativo: true }, u) ? [' ', h('button', { class: 'btn sec peq', onclick: () => alternarAtivo(u), text: u.ativo ? 'Desativar' : 'Ativar' })] : null)));
   return h('div', {}, h('div', { class: 'cartao' }, h('h2', { text: 'Equipe' }), cab,
     linhas.length ? h('div', { class: 'tabela-wrap' }, h('table', { class: 'empilha' },
       h('thead', {}, h('tr', {}, ['Nome', 'Usuário', 'Cargo', 'Loja', 'Situação', 'Último acesso', ''].map((t) => h('th', { text: t })))), h('tbody', {}, linhas))) : h('p', { class: 'vazio', text: 'Ninguém cadastrado ainda.' })));

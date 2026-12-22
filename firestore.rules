@@ -111,6 +111,10 @@ service cloud.firestore {
         || (logado() && request.auth.uid == uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ultimoAcesso'])
             && request.resource.data.ultimoAcesso == request.time)
+        // quem gerencia a pessoa (supervisor → consultor da loja, coordenador → supervisor) só liga/desliga o acesso
+        || (logado() && request.auth.uid != uid && podeGerenciar(resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ativo'])
+            && request.resource.data.ativo is bool)
         || ehAdmin();
 
       allow delete: if logado() && request.auth.uid != uid && podeGerenciar(resource.data);
