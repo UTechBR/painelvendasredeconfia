@@ -623,6 +623,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
   const ignorados = [];
   const vistos = new Set();
   const resumo = { lidas: 0, validas: 0, cpfInvalido: 0, semNome: 0, semTelefone: 0, duplicadasNoArquivo: 0, jaExistem: 0, ofertasUnidas: 0, reentradas: 0, atualizar: 0 };
+  const jaNaBase = []; // leads do arquivo que já estão na base ({ id, cpf }), com ou sem atualização dos dados
   const atualizacoes = []; // leads que já estão na base e só recebem dados novos (status, obs e consultor ficam)
   const porId = new Map();
 
@@ -653,6 +654,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
     } else if (existentes.has(idBase) || ultimaEntrada.has(idBase)) {
       const quando = ultimaEntrada.get(idBase);
       if (!Number.isFinite(quando) || agora - quando < DIAS_BLOQUEIO * MS_DIA) {
+        jaNaBase.push({ id: ultimoIdPorBase.get(idBase) || idBase, cpf });
         resumo.jaExistem++; ignorados.push({ linha: i + 1, motivo: `já entrou nesse produto há menos de ${DIAS_BLOQUEIO} dias` }); continue;
       }
       idFinal = `${idBase}_${loteId}`;
@@ -714,6 +716,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
       continue;
     }
     if (paraAtualizar) {
+      jaNaBase.push({ id: ultimoIdPorBase.get(idBase) || idBase, cpf });
       atualizacoes.push({ id: ultimoIdPorBase.get(idBase) || idBase, cpf, nome, telefone, extras, mapeado: !!mapa });
       resumo.atualizar++;
       continue;
@@ -728,7 +731,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
     porId.set(id, lead);
     resumo.validas++;
   }
-  return { mapeado: !!mapa, atualizacoes, colunas: { nome: cab[col.nome], cpf: cab[col.cpf], tel: col.tel >= 0 ? (col.ddd >= 0 ? `${cab[col.ddd]} + ${cab[col.tel]}` : cab[col.tel]) : null, extras: layoutForn || layoutTransf || layoutNv ? Object.keys(leads[0]?.extras || {}).length : extrasUsados.length }, leads, ignorados, resumo };
+  return { mapeado: !!mapa, atualizacoes, jaNaBase, colunas: { nome: cab[col.nome], cpf: cab[col.cpf], tel: col.tel >= 0 ? (col.ddd >= 0 ? `${cab[col.ddd]} + ${cab[col.tel]}` : cab[col.tel]) : null, extras: layoutForn || layoutTransf || layoutNv ? Object.keys(leads[0]?.extras || {}).length : extrasUsados.length }, leads, ignorados, resumo };
 }
 
 // ---------- estrutura (planilha de funcionários) ----------
@@ -819,6 +822,9 @@ export function envioDiretoPadrao(nomeProduto, origem) {
 
 // Para onde cada lead importado vai. destino: '' = fica com o Coordenador; '*' = dividido igual
 // entre as lojas (direto para os supervisores); id de loja = todos para essa loja.
+// Dono de cada lead quando a importação vai direto para consultores: um de cada vez, em rodízio.
+export const rodizio = (total, ids) => (ids.length ? Array.from({ length: total }, (_, i) => ids[i % ids.length]) : []);
+
 export function destinoDosLeads(total, destino, lojaIds) {
   if (!destino) return Array(total).fill(null);
   if (destino !== '*') return Array(total).fill(destino);
@@ -827,28 +833,6 @@ export function destinoDosLeads(total, destino, lojaIds) {
 }
 
 // Loja que só recebe alguns produtos (ex.: só CNC): loja.produtos = ['cnc']. Vazio ou ausente = recebe todos.
-// Desde quando o lead está com o consultor: passado a ele; sem isso, envio à loja; sem isso, importação. Nulo = gravação acabando de sair daqui (conta como agora).
-export function desdeComConsultor(l, agora = Date.now()) {
-  for (const campo of ['atribuidoEm', 'enviadoEm', 'criadoEm']) {
-    if (l[campo] === undefined) continue;
-    return msDe(l[campo]) ?? agora;
-  }
-  return null;
-}
-// Leads "Não contatado" que estão com consultor e podem passar para outro.
-// deConsultorId vazio = de qualquer consultor; horas = só os parados há pelo menos essa quantidade de horas (0 = qualquer tempo).
-// Indicação não é mexida; nem o que já está com o consultor de destino.
-export function leadsParaPassar(leads, { deConsultorId = '', paraConsultorId = '', horas = 0, produtoId = '', agora = Date.now() } = {}) {
-  return leads.filter((l) => {
-    if (l.indicacao || l.status !== 'novo' || !l.consultorId) return false;
-    if (deConsultorId && l.consultorId !== deConsultorId) return false;
-    if (paraConsultorId && l.consultorId === paraConsultorId) return false;
-    if (produtoId && l.produtoId !== produtoId) return false;
-    if (horas > 0) { const desde = desdeComConsultor(l, agora); if (desde === null || agora - desde < horas * 3600000) return false; }
-    return true;
-  });
-}
-
 export const lojaAceita = (loja, produtoId) => { const p = loja?.produtos; return !Array.isArray(p) || p.length === 0 || p.includes(produtoId); };
 export const lojasQueAceitam = (lojas, produtoId) => lojas.filter((l) => lojaAceita(l, produtoId));
 

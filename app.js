@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261222d';
-import * as L from './logic.js?v=20261222d';
-import { lerXlsx } from './xlsx.js?v=20261222d';
-import { iniciarRede } from './fundo.js?v=20261222d';
-import { bmgApi } from './bmg-config.js?v=20261222d';
-import { blocoBmg } from './bmg.js?v=20261222d';
-import { nvApi } from './nv-config.js?v=20261222d';
+import { firebaseConfig } from './firebase-config.js?v=20261222e';
+import * as L from './logic.js?v=20261222e';
+import { lerXlsx } from './xlsx.js?v=20261222e';
+import { iniciarRede } from './fundo.js?v=20261222e';
+import { bmgApi } from './bmg-config.js?v=20261222e';
+import { blocoBmg } from './bmg.js?v=20261222e';
+import { nvApi } from './nv-config.js?v=20261222e';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -2036,67 +2036,6 @@ function cartaoLimparFila() {
     h('div', { class: 'linha' }, de.c, para.c), resumo, h('div', { class: 'acoes' }, botao));
 }
 
-// Passa leads "Não contatado" de um consultor (ou de todos) para outro consultor e para a loja dele; dá para pegar só os parados há X horas (só admin).
-// A tela é refeita quando chegam leads novos; as escolhas ficam guardadas aqui para não voltarem ao padrão sozinhas.
-const escolhaPassar = { de: '', tempo: '4', prod: '', para: '', qtd: '' };
-function cartaoPassarConsultor() {
-  if (!ehAdmin()) return null;
-  const pessoas = estado.usuarios.filter((u) => u.ativo && (u.role === 'consultor' || u.role === 'supervisor'));
-  const nomeComLoja = (u) => `${u.nome} · ${nomeLoja(u.lojaId)}`;
-  const de = h('select', {}, h('option', { value: '', text: 'Todos os consultores' }), pessoas.map((u) => h('option', { value: u.id, text: nomeComLoja(u), selected: u.id === escolhaPassar.de })));
-  const para = h('select', {}, h('option', { value: '', text: 'Escolha…' }), pessoas.map((u) => h('option', { value: u.id, text: nomeComLoja(u), selected: u.id === escolhaPassar.para })));
-  const tempo = h('select', {}, [[4, 'Parados há mais de 4 horas'], [2, 'Parados há mais de 2 horas'], [8, 'Parados há mais de 8 horas'], [24, 'Parados há mais de 24 horas'], [0, 'Qualquer tempo']].map(([v, t]) => h('option', { value: String(v), text: t, selected: String(v) === escolhaPassar.tempo })));
-  const prod = h('select', {}, h('option', { value: '', text: 'Todos os produtos' }), estado.produtos.map((p) => h('option', { value: p.id, text: p.nome, selected: p.id === escolhaPassar.prod })));
-  const qtd = h('input', { type: 'number', min: '1', step: '1', inputmode: 'numeric', placeholder: 'Todos', value: escolhaPassar.qtd, 'aria-label': 'Quantos leads passar' });
-  const resumo = h('p', {});
-  const botao = h('button', { class: 'btn', text: 'Passar leads' });
-  const candidatos = () => L.leadsParaPassar(leadsLista(), { deConsultorId: de.value, paraConsultorId: para.value, horas: Number(tempo.value), produtoId: prod.value });
-  // com quantidade, vão primeiro os que esperam há mais tempo
-  const lista = () => {
-    const c = candidatos();
-    const n = Math.floor(Number(qtd.value));
-    return n >= 1 && n < c.length ? [...c].sort((a, b) => (L.desdeComConsultor(a) ?? 0) - (L.desdeComConsultor(b) ?? 0)).slice(0, n) : c;
-  };
-  const atualizar = () => {
-    if (!estado.leadsPronto) { resumo.textContent = 'Carregando os leads…'; botao.disabled = true; return; }
-    const f = lista();
-    const total = candidatos().length;
-    const porPessoa = {};
-    f.forEach((l) => { const n = nomeUsuario(l.consultorId); porPessoa[n] = (porPessoa[n] || 0) + 1; });
-    const quem = Object.entries(porPessoa).sort((a, b) => b[1] - a[1]);
-    resumo.textContent = f.length
-      ? `${f.length < total ? `Vão ${f.length} de ${total}` : `${f.length}`} ${f.length === 1 ? 'lead não contatado' : 'leads não contatados'}: ${quem.slice(0, 8).map(([k, v]) => `${k} ${v}`).join(', ')}${quem.length > 8 ? '…' : ''}.`
-      : 'Nenhum lead não contatado nessas condições.';
-    botao.disabled = !para.value || !f.length;
-  };
-  const guardar = () => { Object.assign(escolhaPassar, { de: de.value, tempo: tempo.value, prod: prod.value, para: para.value, qtd: qtd.value }); atualizar(); };
-  [de, para, tempo, prod].forEach((e) => e.addEventListener('change', guardar));
-  qtd.addEventListener('input', guardar);
-  botao.addEventListener('click', async () => {
-    const f = lista();
-    const dest = usuarioPorId(para.value);
-    if (!f.length || !dest) return;
-    const texto = `Passar ${f.length} ${f.length === 1 ? 'lead' : 'leads'} para ${dest.nome} (${nomeLoja(dest.lojaId)}). Eles continuam como "Não contatado" e o relógio deles recomeça com ${dest.nome}. Leads em atendimento, vendidos, perdidos e indicações não são mexidos.`;
-    if (!(await confirmar('Passar leads para outro consultor', texto, 'Passar leads'))) return;
-    botao.disabled = true;
-    try {
-      const mudanca = { consultorId: dest.id, atribuidoEm: serverTimestamp(), ...(dest.lojaId ? { lojaId: dest.lojaId } : {}) };
-      await gravarEmLotes(f.map((l) => [doc(db, 'leads', l.id), mudanca, 'update']));
-      aviso(`Pronto: ${f.length} ${f.length === 1 ? 'lead passou' : 'leads passaram'} para ${dest.nome}.`);
-    } catch (e) {
-      console.error('passar leads', e?.code || e);
-      aviso('Parou no meio. Abra de novo e repita: o que já foi passado continua passado.', 'erro');
-    }
-    atualizar();
-  });
-  atualizar();
-  return h('div', { class: 'cartao' }, h('h3', { text: 'Passar leads não contatados para outro consultor' }),
-    h('p', { class: 'dica', text: 'Pega os leads "Não contatado" (de um consultor ou de todos) e passa para o consultor que você escolher, junto com a loja dele. Para tirar só os que ninguém atendeu, deixe "Parados há mais de 4 horas"; para levar tudo de uma pessoa, escolha "Qualquer tempo".' }),
-    h('div', { class: 'linha' }, campo('Tirar de', de), campo('Há quanto tempo', tempo), campo('Produto', prod)),
-    h('div', { class: 'linha' }, campo('Passar para', para), campo('Quantos passar', qtd, 'Vazio = todos. Com número, vão primeiro os que esperam há mais tempo.')),
-    resumo, h('div', { class: 'acoes' }, botao));
-}
-
 // Tira de uma loja os leads de produto que ela não recebe (ex.: Pará de Minas só CNC) e divide entre as outras lojas que recebem o produto (só admin).
 function cartaoForaDaLoja() {
   if (!ehAdmin()) return null;
@@ -2268,12 +2207,46 @@ function viewImportar() {
   const destino = h('select', {},
     h('option', { value: '', text: 'O Coordenador divide entre as lojas (padrão)' }),
     h('option', { value: '*', text: 'Direto para os supervisores, dividido igual entre as lojas' }),
+    h('option', { value: '#', text: 'Direto para os consultores que eu marcar (dividido igual)' }),
     lojasAtivas().map((l) => h('option', { value: l.id, text: `Direto para o supervisor da loja ${l.nome}` })));
   let destinoMexido = false; // se a pessoa escolheu, o painel para de sugerir
   destino.addEventListener('change', () => { destinoMexido = true; });
+  // lista para marcar os consultores (destino '#'); quem é de loja que não recebe o produto fica desligado
+  const marcados = new Set();
+  const listaConsultores = h('div', { class: 'cartao-interno', hidden: true });
+  const consultoresMarcados = () => estado.usuarios.filter((u) => u.role === 'consultor' && u.ativo && marcados.has(u.id));
+  const desenharConsultores = () => {
+    limpar(listaConsultores);
+    const lojasDe = [...new Set(estado.usuarios.filter((u) => u.role === 'consultor' && u.ativo).map((u) => u.lojaId))].sort((a, b) => nomeLoja(a).localeCompare(nomeLoja(b), 'pt-BR'));
+    const caixas = [];
+    const grupos = lojasDe.map((lojaId) => {
+      const aceita = !produto.value || L.lojaAceita(estado.lojas.find((x) => x.id === lojaId), produto.value);
+      const pessoas = estado.usuarios.filter((u) => u.role === 'consultor' && u.ativo && u.lojaId === lojaId);
+      if (!aceita) pessoas.forEach((u) => marcados.delete(u.id));
+      return h('div', { class: 'grupo-consultores' }, h('h4', { text: aceita ? nomeLoja(lojaId) : `${nomeLoja(lojaId)} · não recebe esse produto` }),
+        pessoas.map((u) => {
+          const c = h('input', { type: 'checkbox', checked: marcados.has(u.id), disabled: !aceita });
+          c.addEventListener('change', () => { if (c.checked) marcados.add(u.id); else marcados.delete(u.id); estado.importarEmUso = true; atualizarContagem(); analisar(); });
+          caixas.push([u, c]);
+          return h('label', { class: 'check' }, c, ` ${u.nome}`);
+        }));
+    });
+    const contagem = h('strong', {});
+    const atualizarContagem = () => { contagem.textContent = marcados.size ? `${marcados.size} ${marcados.size === 1 ? 'consultor marcado' : 'consultores marcados'}` : 'Nenhum consultor marcado'; };
+    const marcarTodos = (v) => { caixas.forEach(([u, c]) => { if (c.disabled) return; c.checked = v; if (v) marcados.add(u.id); else marcados.delete(u.id); }); estado.importarEmUso = true; atualizarContagem(); analisar(); };
+    atualizarContagem();
+    listaConsultores.append(h('div', { class: 'acoes-lista' }, contagem,
+      h('button', { type: 'button', class: 'btn sec peq', text: 'Marcar todos', onclick: () => marcarTodos(true) }),
+      h('button', { type: 'button', class: 'btn sec peq', text: 'Desmarcar todos', onclick: () => marcarTodos(false) })),
+      h('div', { class: 'lista-consultores' }, grupos));
+  };
+  const mostrarConsultores = () => { listaConsultores.hidden = destino.value !== '#'; if (!listaConsultores.hidden) desenharConsultores(); };
+  destino.addEventListener('change', mostrarConsultores);
+  produto.addEventListener('change', () => { if (destino.value === '#') desenharConsultores(); });
   const sugerirDestino = () => {
     if (destinoMexido) return;
     destino.value = L.envioDiretoPadrao(produto.value ? nomeProduto(produto.value) : '', origem.value) ? '*' : '';
+    mostrarConsultores();
   };
   produto.addEventListener('change', sugerirDestino);
   origem.addEventListener('input', sugerirDestino);
@@ -2284,6 +2257,17 @@ function viewImportar() {
   const guardadoMapa = (chave) => { try { return JSON.parse(localStorage.getItem(`painel-mapa:${chave}`) || 'null'); } catch { return null; } };
   const guardarMapa = (chave, e) => { try { localStorage.setItem(`painel-mapa:${chave}`, JSON.stringify(e)); } catch { /* sem armazenamento: só vale nesta tela */ } };
 
+  // Destino "consultores marcados": os leads novos do arquivo e os que já estão na base como "Não contatado" vão em rodízio para os marcados.
+  function planoConsultores(p) {
+    if (destino.value !== '#') return null;
+    const base = new Map(leadsLista().map((x) => [x.id, x]));
+    const naBase = (p.jaNaBase || []).map((x) => base.get(x.id)).filter(Boolean);
+    const mover = naBase.filter((l) => !l.indicacao && l.status === 'novo');
+    const cons = consultoresMarcados();
+    const donos = L.rodizio(p.leads.length + mover.length, cons);
+    return { cons, mover, ficam: naBase.length - mover.length, donosNovos: donos.slice(0, p.leads.length), donosMovidos: donos.slice(p.leads.length) };
+  }
+
   let ultimaAssinatura = '';
   async function analisar() {
     const arq = arquivo.files[0];
@@ -2291,7 +2275,7 @@ function viewImportar() {
     if (!produto.value || org.length < 2 || !arq) { limpar(saida); preparado = null; ultimaAssinatura = ''; return; }
     // evita refazer a leitura (e apagar o botão) quando nada mudou, p.ex. ao sair de um campo
     const arqNv = arquivoNv.files[0];
-    const assinatura = `${produto.value}|${org}|${arq.name}|${arq.size}|${arq.lastModified}|${arqNv ? `${arqNv.name}|${arqNv.size}|${arqNv.lastModified}` : ''}|${atualizarExist.checked}|${liberarApagados.checked}`;
+    const assinatura = `${produto.value}|${org}|${arq.name}|${arq.size}|${arq.lastModified}|${arqNv ? `${arqNv.name}|${arqNv.size}|${arqNv.lastModified}` : ''}|${atualizarExist.checked}|${liberarApagados.checked}|${destino.value === '#' ? [...marcados].sort().join(',') : ''}`;
     if (assinatura === ultimaAssinatura) return;
     ultimaAssinatura = assinatura;
     if (!estado.leadsPronto) { limpar(saida); saida.append(carregandoLogo('Aguarde: carregando os leads existentes…')); ultimaAssinatura = ''; return; }
@@ -2348,10 +2332,11 @@ function viewImportar() {
       const r = L.prepararLeads(linhas, opcoes);
       novoPreparado = { ...r, loteId, origem: org, produtoId: produto.value, refazer: (retornoApi) => L.prepararLeads(linhas, { ...opcoes, retornoApi }) };
       const rs = r.resumo;
-      if (cartaoMapa) novoConteudo.push(cartaoMapa());
+      const plano = planoConsultores(novoPreparado);
+      const moverN = plano ? plano.mover.length : 0;
       novoConteudo.push(
         h('div', { class: 'cartao' },
-          h('h3', { text: rs.validas || !rs.atualizar ? `${rs.validas} leads prontos para importar` : `${rs.atualizar} leads para atualizar` }),
+          h('h3', { text: rs.validas || !(rs.atualizar || moverN) ? `${rs.validas} leads prontos para importar` : rs.atualizar ? `${rs.atualizar} leads para atualizar` : `${moverN} leads para passar` }),
           h('p', { class: 'dica', text: `Colunas usadas: nome = "${r.colunas.nome}", CPF = "${r.colunas.cpf}", telefone = ${r.colunas.tel ? `"${r.colunas.tel}"` : 'não encontrado'}; ${r.colunas.extras} coluna(s) extra(s) guardadas na ficha.` }),
           h('ul', {},
             uniao ? h('li', { text: `${uniao.resumo.comRetorno} com retorno do Nova Vida, ${uniao.resumo.semRetorno} sem retorno (entram só com os dados do fornecedor)${uniao.resumo.soNoRetorno ? `; ${uniao.resumo.soNoRetorno} CPF(s) do Nova Vida não estão na planilha do fornecedor (ignorados)` : ''}` }) : null,
@@ -2360,16 +2345,18 @@ function viewImportar() {
             rs.semNome ? h('li', { text: `${rs.semNome} sem nome (ignorados)` }) : null,
             rs.duplicadasNoArquivo ? h('li', { text: `${rs.duplicadasNoArquivo} CPF repetido no arquivo (ignorados)` }) : null,
             rs.ofertasUnidas ? h('li', { text: `${rs.ofertasUnidas} linha(s) com CPF repetido: as ofertas foram unidas no mesmo lead` }) : null,
-            rs.atualizar ? h('li', { text: `${rs.atualizar} já estão na base: só os dados serão atualizados (status, observação e consultor ficam como estão)` }) : null,
-            rs.jaExistem ? h('li', { text: `${rs.jaExistem} já entraram nesse produto há menos de ${L.DIAS_BLOQUEIO} dias (ignorados)` }) : null,
+            rs.atualizar ? h('li', { text: plano ? `${rs.atualizar} já estão na base: os dados serão atualizados` : `${rs.atualizar} já estão na base: só os dados serão atualizados (status, observação e consultor ficam como estão)` }) : null,
+            plano ? h('li', { text: plano.cons.length ? `${moverN} ${moverN === 1 ? 'já está' : 'já estão'} na base como "Não contatado" e ${moverN === 1 ? 'passa' : 'passam'} para os consultores marcados${plano.ficam ? `; ${plano.ficam} ${plano.ficam === 1 ? 'já está' : 'já estão'} em atendimento, vendido ou perdido e ${plano.ficam === 1 ? 'fica' : 'ficam'} como está` : ''}` : 'Marque os consultores que vão receber os leads.' }) : null,
+            rs.jaExistem && !plano ? h('li', { text: `${rs.jaExistem} já entraram nesse produto há menos de ${L.DIAS_BLOQUEIO} dias (ignorados)` }) : null,
             rs.reentradas ? h('li', { text: `${rs.reentradas} já estavam na base há mais de ${L.DIAS_BLOQUEIO} dias e entram de novo como lead novo` }) : null),
           r.ignorados.length ? h('details', {}, h('summary', { text: 'Ver linhas ignoradas' }), h('ul', {}, r.ignorados.slice(0, 50).map((i) => h('li', { text: `Linha ${i.linha}: ${i.motivo}` })), r.ignorados.length > 50 ? h('li', { text: `… e mais ${r.ignorados.length - 50}` }) : null)) : null,
           h('div', { style: 'display:flex;justify-content:flex-end;margin-top:12px' },
-            h('button', { class: 'btn', disabled: !rs.validas && !rs.atualizar, text: [rs.validas ? `Importar ${rs.validas} leads` : '', rs.atualizar ? `Atualizar ${rs.atualizar}` : ''].filter(Boolean).join(' e '), onclick: (e) => importar(e.target) }))));
+            h('button', { class: 'btn', disabled: (!rs.validas && !rs.atualizar && !moverN) || (plano && !plano.cons.length), text: [rs.validas ? `Importar ${rs.validas} leads` : '', rs.atualizar ? `Atualizar ${rs.atualizar}` : '', moverN ? `Passar ${moverN} já na base` : ''].filter(Boolean).join(' e '), onclick: (e) => importar(e.target) }))));
+      if (cartaoMapa) novoConteudo.push(cartaoMapa()); // o resumo vem primeiro; relacionar colunas é só para conferir ou corrigir
     } catch (err) {
       const dica = /NOME e CPF/.test(err.message || '') ? ' Se a planilha tem só CPF, use primeiro o passo 1 (higienizar no Nova Vida).' : '';
-      if (cartaoMapa) novoConteudo.push(cartaoMapa());
       novoConteudo.push(h('div', { class: 'erro', role: 'alert', text: (err.message || 'Não consegui ler o arquivo.') + dica }));
+      if (cartaoMapa) novoConteudo.push(cartaoMapa());
       ultimaAssinatura = '';
     }
     preparado = novoPreparado;
@@ -2415,17 +2402,22 @@ function viewImportar() {
       const nomeLote = `${nomeProduto(p.produtoId)} · ${p.origem} · ${agoraBr()}`;
       const lojaIds = L.lojasQueAceitam(lojasAtivas(), p.produtoId).map((x) => x.id);
       if (destino.value === '*' && !lojaIds.length) { aviso('Não há loja ativa que receba esse produto.', 'erro'); botao.disabled = false; return; }
-      if (destino.value && destino.value !== '*' && !L.lojaAceita(estado.lojas.find((x) => x.id === destino.value), p.produtoId)) { aviso('Essa loja não recebe esse produto. Escolha outra loja ou divida entre as lojas.', 'erro'); botao.disabled = false; return; }
-      const lojaDe = L.destinoDosLeads(p.leads.length, destino.value, lojaIds);
+      const plano = planoConsultores(p);
+      if (plano && !plano.cons.length) { aviso('Marque pelo menos um consultor.', 'erro'); botao.disabled = false; return; }
+      if (plano && plano.cons.some((u) => !u.lojaId || !L.lojaAceita(estado.lojas.find((x) => x.id === u.lojaId), p.produtoId))) { aviso('Tem consultor marcado de uma loja que não recebe esse produto.', 'erro'); botao.disabled = false; return; }
+      if (destino.value && destino.value !== '*' && destino.value !== '#' && !L.lojaAceita(estado.lojas.find((x) => x.id === destino.value), p.produtoId)) { aviso('Essa loja não recebe esse produto. Escolha outra loja ou divida entre as lojas.', 'erro'); botao.disabled = false; return; }
+      const lojaDe = plano ? plano.donosNovos.map((u) => u.lojaId) : L.destinoDosLeads(p.leads.length, destino.value, lojaIds);
       const direto = Boolean(destino.value);
       const ops = [[doc(db, 'lotes', p.loteId), { nome: nomeLote, produtoId: p.produtoId, origem: p.origem, total: p.leads.length, criadoEm: serverTimestamp(), criadoPor: estado.me.nome }, 'set']];
       p.leads.forEach((l, i) => ops.push([doc(db, 'leads', l.id), {
         nome: l.nome, cpf: l.cpf, telefone: l.telefone, produtoId: l.produtoId, loteId: l.loteId, origem: l.origem, extras: l.extras, ord: l.ord,
-        lojaId: lojaDe[i], ...(direto ? { enviadoEm: serverTimestamp() } : {}), consultorId: null, status: 'novo', motivo: '', obs: '', vendaEm: '', indicacoes: [], indicacao: false, indicadoPor: '', indicadoDe: '',
+        lojaId: lojaDe[i], ...(direto ? { enviadoEm: serverTimestamp() } : {}), ...(plano ? { atribuidoEm: serverTimestamp() } : {}), consultorId: plano ? plano.donosNovos[i].id : null, status: 'novo', motivo: '', obs: '', vendaEm: '', indicacoes: [], indicacao: false, indicadoPor: '', indicadoDe: '',
         criadoEm: serverTimestamp(), hist: [],
         ...(nvStatus.has(l.cpf) ? { higienizadoEm: serverTimestamp(), nvStatus: nvStatus.get(l.cpf) } : {}),
       }, 'set']));
       const atual = new Map(leadsLista().map((x) => [x.id, x]));
+      // quem já está na base como "Não contatado" muda de consultor (e de loja); o relógio recomeça com o novo consultor
+      const mudancaDe = new Map((plano?.mover || []).map((l, k) => [l.id, { consultorId: plano.donosMovidos[k].id, lojaId: plano.donosMovidos[k].lojaId, atribuidoEm: serverTimestamp(), lojasPassadas: [] }]));
       for (const u of (p.atualizacoes || [])) {
         const velho = atual.get(u.id);
         if (!velho) continue;
@@ -2433,13 +2425,17 @@ function viewImportar() {
         const dados = { extras: extrasNovos, dadosAtualizadosEm: serverTimestamp() };
         if (nvStatus.has(u.cpf)) { dados.higienizadoEm = serverTimestamp(); dados.nvStatus = nvStatus.get(u.cpf); }
         if (u.telefone) dados.telefone = u.telefone;
+        if (mudancaDe.has(u.id)) { Object.assign(dados, mudancaDe.get(u.id)); mudancaDe.delete(u.id); }
         ops.push([doc(db, 'leads', u.id), dados, 'update']);
       }
+      for (const [id, mudanca] of mudancaDe) ops.push([doc(db, 'leads', id), mudanca, 'update']);
+      const passados = plano ? plano.mover.length : 0;
       if (!p.leads.length) ops.shift(); // sem lead novo, não cria lote vazio
       await gravarEmLotes(ops);
-      aviso(p.atualizacoes?.length && !p.leads.length ? `${p.atualizacoes.length} leads atualizados.` : direto ? `${p.leads.length} leads importados e enviados direto aos supervisores.` : `${p.leads.length} leads importados.`);
+      aviso(plano ? `${[p.leads.length ? `${p.leads.length} leads importados` : '', passados ? `${passados} leads passados` : ''].filter(Boolean).join(' e ')}: dividido entre ${plano.cons.length} ${plano.cons.length === 1 ? 'consultor' : 'consultores'}.`
+        : p.atualizacoes?.length && !p.leads.length ? `${p.atualizacoes.length} leads atualizados.` : direto ? `${p.leads.length} leads importados e enviados direto aos supervisores.` : `${p.leads.length} leads importados.`);
       estado.importarEmUso = false;
-      estado.aba = 'distribuir';
+      estado.aba = plano ? 'leads' : 'distribuir';
       telaApp();
     } catch (e) {
       console.error('importar', e?.code || e);
@@ -2520,16 +2516,43 @@ function viewImportar() {
 
   estado.importarEmUso = false;
   [produto, origem, arquivo, arquivoNv, destino, atualizarExist, liberarApagados].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
-  return h('div', {}, cartaoPlura(), cartaoLimparFila(), cartaoForaDaLoja(), cartaoPassarConsultor(), cartaoLeadsManuais(), h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
-    h('p', { class: 'dica', text: 'Suba a planilha do fornecedor (ou só os CPFs). Eu tiro os inválidos, os repetidos e quem já está na base, e te dou a lista de CPFs para o Nova Vida.' }),
-    campo('Planilha do fornecedor ou lista de CPFs (.xlsx ou .csv)', arqCpfs), saidaCpfs),
-  h('div', { class: 'cartao' }, h('h2', { text: 'Passo 2 · Importar leads' }),
+  const cartaoImportar = h('div', { class: 'cartao' }, h('h2', { text: 'Importar planilha de leads' }),
     h('p', { class: 'dica', text: 'A planilha precisa ter as colunas NOME e CPF. Telefone é opcional; as outras colunas ficam guardadas na ficha do lead.' }),
-    h('div', { class: 'linha' }, campo('Produto', produto), campo('De onde vieram esses leads?', origem, 'Obrigatório. Aparece em cada lead.'), campo('Planilha do fornecedor (.xlsx ou .csv)', arquivo), campo('Retorno do Nova Vida (opcional)', arquivoNv, 'Junto, os dados do Nova Vida entram na ficha e o valor do empréstimo continua o do fornecedor.')),
-    nvApi ? h('div', { class: 'linha' }, h('label', { class: 'check' }, higienizarNv, ` Higienizar no Nova Vida ao importar (R$ ${CUSTO_NV.toFixed(2).replace('.', ',')} por CPF; pergunta antes de cobrar)`)) : null,
-    h('div', { class: 'linha' }, h('label', { class: 'check' }, atualizarExist, ' Atualizar os dados de quem já está na base (mantém status, observação e consultor)')),
-    ehAdmin() ? h('div', { class: 'linha' }, h('label', { class: 'check' }, liberarApagados, ' Reimportar CPFs que foram apagados pela limpeza (ignora o bloqueio de 30 dias). O lead volta como novo e é apagado de novo depois de 10 dias parado se não virar venda.')) : null,
-    h('div', { class: 'linha' }, campo('Para onde vão esses leads?', destino, 'CLT do Vende Aí (simulação BMG aprovada) vai direto para o supervisor distribuir aos consultores.'))), saida, listaLotes);
+    h('div', { class: 'linha', style: 'align-items:flex-start' }, campo('1. Produto', produto), campo('2. De onde vieram esses leads?', origem, 'Obrigatório. Aparece em cada lead.')),
+    h('div', { class: 'linha' }, campo('3. Planilha (.xlsx ou .csv)', arquivo)),
+    h('div', { class: 'linha' }, campo('4. Para onde vão esses leads?', destino, 'CLT do Vende Aí (simulação BMG aprovada) vai direto para o supervisor distribuir aos consultores.')),
+    listaConsultores,
+    h('details', { class: 'avancado' }, h('summary', { text: 'Opções avançadas' }),
+      h('div', { class: 'linha' }, campo('Retorno do Nova Vida (opcional)', arquivoNv, 'Junto, os dados do Nova Vida entram na ficha e o valor do empréstimo continua o do fornecedor.')),
+      nvApi ? h('div', { class: 'linha' }, h('label', { class: 'check' }, higienizarNv, ` Higienizar no Nova Vida ao importar (R$ ${CUSTO_NV.toFixed(2).replace('.', ',')} por CPF; pergunta antes de cobrar)`)) : null,
+      h('div', { class: 'linha' }, h('label', { class: 'check' }, atualizarExist, ' Atualizar os dados de quem já está na base (mantém status, observação e consultor)')),
+      ehAdmin() ? h('div', { class: 'linha' }, h('label', { class: 'check' }, liberarApagados, ' Reimportar CPFs que foram apagados pela limpeza (ignora o bloqueio de 30 dias). O lead volta como novo e é apagado de novo depois de 10 dias parado se não virar venda.')) : null));
+  const cartaoHigienizar = h('div', { class: 'cartao' }, h('h2', { text: 'Higienizar CPFs no Nova Vida' }),
+    h('p', { class: 'dica', text: 'Para quando você só tem uma lista de CPFs. Suba a planilha do fornecedor (ou só os CPFs): eu tiro os inválidos, os repetidos e quem já está na base, e te dou a lista de CPFs para o Nova Vida. Depois é só importar o resultado na aba "Importar planilha".' }),
+    campo('Planilha do fornecedor ou lista de CPFs (.xlsx ou .csv)', arqCpfs), saidaCpfs);
+  const vazio = (t) => h('div', { class: 'cartao' }, h('p', { class: 'dica', text: t }));
+  const paineis = {
+    planilha: h('div', {}, cartaoImportar, saida),
+    manual: h('div', {}, cartaoLeadsManuais()),
+    higienizar: cartaoHigienizar,
+    lotes: listaLotes || vazio('Nenhuma importação feita ainda.'),
+    filas: h('div', {}, cartaoLimparFila(), cartaoForaDaLoja()),
+    plura: cartaoPlura() || vazio('A busca automática da Plura ainda não foi ligada.'),
+  };
+  const SUBS = [['planilha', 'Importar planilha'], ['manual', 'Cadastrar um lead'], ['higienizar', 'Higienizar CPFs'], ['lotes', 'Lotes importados'], ['filas', 'Filas das lojas'], ['plura', 'Plura']];
+  const botoesSub = new Map();
+  const mostrarSub = (id) => {
+    estado.subImportar = id;
+    for (const [k, el] of Object.entries(paineis)) el.hidden = k !== id;
+    for (const [k, b] of botoesSub) b.setAttribute('aria-current', String(k === id));
+  };
+  const barraSub = h('nav', { class: 'subabas', 'aria-label': 'Importar' }, SUBS.map(([id, nome]) => {
+    const b = h('button', { type: 'button', text: nome, onclick: () => mostrarSub(id) });
+    botoesSub.set(id, b);
+    return b;
+  }));
+  mostrarSub(paineis[estado.subImportar] ? estado.subImportar : 'planilha');
+  return h('div', {}, barraSub, ...Object.values(paineis));
 }
 
 // ---------- EQUIPE ----------

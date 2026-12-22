@@ -158,6 +158,18 @@ a.btn{display:inline-block;text-decoration:none}
 .ficha-valor small{font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;opacity:.8}
 .ficha-valor strong{font-size:1.6rem}
 .valor-saque{font-weight:700;white-space:nowrap}
+.subabas{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
+.subabas button{border:2px solid var(--linha);background:#fff;border-radius:999px;padding:7px 14px;font-weight:600;cursor:pointer;color:var(--suave)}
+.subabas button[aria-current=true]{border-color:var(--laranja);color:var(--tinta);background:#fff4e8}
+[hidden]{display:none!important}
+details.avancado{margin-top:12px;border-top:1px solid var(--linha);padding-top:10px}
+details.avancado summary{cursor:pointer;font-weight:600;color:var(--suave)}
+.cartao-interno{margin:4px 0 12px;padding:12px;border:1px solid var(--linha);border-radius:10px;background:#fafafa}
+.cartao-interno .acoes-lista{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.lista-consultores{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px 18px}
+.grupo-consultores h4{margin:0 0 4px;font-size:.9rem}
+.grupo-consultores label.check{display:flex;gap:6px;align-items:center;padding:2px 0}
+
 .ficha-rodape{position:sticky;bottom:0;background:#fff;margin:10px -16px -16px!important;padding:12px 16px;border-top:1px solid var(--linha)}
 @media(max-width:820px){.ficha{grid-template-columns:1fr}.ficha-atend{border-left:0;border-top:1px solid var(--linha)}}
 @media(max-width:560px){.ficha-grupo dl.dados{grid-template-columns:1fr}.fone-acoes{margin-left:0}}
@@ -222,6 +234,6 @@ a.btn{display:inline-block;text-decoration:none}
 <body>
 <div id="app"><div class="carregando carregando-tela" role="status"><div class="carregando-logo"><img src="img/logo-rc.png" alt="Rede Confia"></div><span>Carregando…</span></div></div>
 <div id="avisos" aria-live="polite"></div>
-<script type="module" src="app.js?v=20261222d"></script>
+<script type="module" src="app.js?v=20261222e"></script>
 </body>
 </html>
