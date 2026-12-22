@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261222e';
-import * as L from './logic.js?v=20261222e';
-import { lerXlsx } from './xlsx.js?v=20261222e';
-import { iniciarRede } from './fundo.js?v=20261222e';
-import { bmgApi } from './bmg-config.js?v=20261222e';
-import { blocoBmg } from './bmg.js?v=20261222e';
-import { nvApi } from './nv-config.js?v=20261222e';
+import { firebaseConfig } from './firebase-config.js?v=20261222f';
+import * as L from './logic.js?v=20261222f';
+import { lerXlsx } from './xlsx.js?v=20261222f';
+import { iniciarRede } from './fundo.js?v=20261222f';
+import { bmgApi } from './bmg-config.js?v=20261222f';
+import { blocoBmg } from './bmg.js?v=20261222f';
+import { nvApi } from './nv-config.js?v=20261222f';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -739,7 +739,7 @@ function agendarRender() {
   const foco = document.activeElement;
   const digitando = foco && /^(INPUT|TEXTAREA|SELECT)$/.test(foco.tagName) && document.getElementById('conteudo')?.contains(foco);
   // a tela de importação guarda o arquivo e a prévia em memória: nunca é refeita enquanto estiver em uso
-  if (estado.aba === 'importar' && estado.importarEmUso) return;
+  if (estado.aba === 'importar' && estado.importarEmUso) { estado.atualizarImportar?.(); return; }
   if (estado.modais > 0 || digitando) { estado.renderPendente = true; return; }
   estado.renderPendente = false;
   if (!estado.renderAgendado) {
@@ -2197,18 +2197,34 @@ function cartaoRelacionarColunas(cab, sug, escolha, aoMudar) {
 }
 
 function viewImportar() {
-  const produto = h('select', { required: true }, h('option', { value: '', text: 'Escolha…' }), produtosAtivos().map((p) => h('option', { value: p.id, text: p.nome })));
+  const produto = h('select', { required: true });
   const origem = h('input', { type: 'text', maxlength: '60', placeholder: 'Ex.: Base Saque Outubro, Campanha Instagram' });
   const arquivo = h('input', { type: 'file', accept: '.xlsx,.csv,.txt' });
   const atualizarExist = h('input', { type: 'checkbox', id: 'atualizar-existentes' });
   const liberarApagados = h('input', { type: 'checkbox', id: 'liberar-apagados' });
   const higienizarNv = h('input', { type: 'checkbox', id: 'higienizar-nv' });
   const arquivoNv = h('input', { type: 'file', accept: '.xlsx,.csv,.txt' });
-  const destino = h('select', {},
-    h('option', { value: '', text: 'O Coordenador divide entre as lojas (padrão)' }),
-    h('option', { value: '*', text: 'Direto para os supervisores, dividido igual entre as lojas' }),
-    h('option', { value: '#', text: 'Direto para os consultores que eu marcar (dividido igual)' }),
-    lojasAtivas().map((l) => h('option', { value: l.id, text: `Direto para o supervisor da loja ${l.nome}` })));
+  const destino = h('select', {});
+  // As listas de produtos e lojas podem chegar depois de a tela abrir; esta função as refaz sem perder o que a pessoa já escolheu.
+  let assinaturaOpcoes = '';
+  const montarOpcoes = () => {
+    const prods = produtosAtivos();
+    const lojasA = lojasAtivas();
+    const ass = `${prods.map((x) => `${x.id}:${x.nome}`).join(',')}|${lojasA.map((x) => `${x.id}:${x.nome}`).join(',')}`;
+    if (ass === assinaturaOpcoes) return false;
+    assinaturaOpcoes = ass;
+    const [pAtual, dAtual] = [produto.value, destino.value];
+    limpar(produto); limpar(destino);
+    produto.append(h('option', { value: '', text: prods.length ? 'Escolha…' : 'Carregando produtos…' }), ...prods.map((x) => h('option', { value: x.id, text: x.nome })));
+    destino.append(
+      h('option', { value: '', text: 'O Coordenador divide entre as lojas (padrão)' }),
+      h('option', { value: '*', text: 'Direto para os supervisores, dividido igual entre as lojas' }),
+      h('option', { value: '#', text: 'Direto para os consultores que eu marcar (dividido igual)' }),
+      ...lojasA.map((l) => h('option', { value: l.id, text: `Direto para o supervisor da loja ${l.nome}` })));
+    produto.value = pAtual; destino.value = dAtual;
+    return true;
+  };
+  montarOpcoes();
   let destinoMexido = false; // se a pessoa escolheu, o painel para de sugerir
   destino.addEventListener('change', () => { destinoMexido = true; });
   // lista para marcar os consultores (destino '#'); quem é de loja que não recebe o produto fica desligado
@@ -2225,10 +2241,10 @@ function viewImportar() {
       if (!aceita) pessoas.forEach((u) => marcados.delete(u.id));
       return h('div', { class: 'grupo-consultores' }, h('h4', { text: aceita ? nomeLoja(lojaId) : `${nomeLoja(lojaId)} · não recebe esse produto` }),
         pessoas.map((u) => {
-          const c = h('input', { type: 'checkbox', checked: marcados.has(u.id), disabled: !aceita });
+          const c = h('input', { type: 'checkbox', checked: marcados.has(u.id), disabled: !aceita, style: 'width:auto;flex:none;margin:0' });
           c.addEventListener('change', () => { if (c.checked) marcados.add(u.id); else marcados.delete(u.id); estado.importarEmUso = true; atualizarContagem(); analisar(); });
           caixas.push([u, c]);
-          return h('label', { class: 'check' }, c, ` ${u.nome}`);
+          return h('label', { style: 'display:flex;gap:8px;align-items:center;justify-content:flex-start;padding:3px 0;margin:0;font-weight:400' }, c, u.nome);
         }));
     });
     const contagem = h('strong', {});
@@ -2241,6 +2257,13 @@ function viewImportar() {
       h('div', { class: 'lista-consultores' }, grupos));
   };
   const mostrarConsultores = () => { listaConsultores.hidden = destino.value !== '#'; if (!listaConsultores.hidden) desenharConsultores(); };
+  // chamado quando chegam dados novos enquanto a tela está em uso (não refaz a tela inteira: guarda o arquivo e a prévia)
+  let nUsuarios = estado.usuarios.length;
+  estado.atualizarImportar = () => {
+    const mudou = montarOpcoes() || estado.usuarios.length !== nUsuarios;
+    nUsuarios = estado.usuarios.length;
+    if (mudou && destino.value === '#') desenharConsultores();
+  };
   destino.addEventListener('change', mostrarConsultores);
   produto.addEventListener('change', () => { if (destino.value === '#') desenharConsultores(); });
   const sugerirDestino = () => {
