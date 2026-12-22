@@ -158,6 +158,28 @@ a.btn{display:inline-block;text-decoration:none}
 .ficha-valor small{font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;opacity:.8}
 .ficha-valor strong{font-size:1.6rem}
 .valor-saque{font-weight:700;white-space:nowrap}
+.linha>.busca-grande{flex:2 1 260px}
+.linha>div{min-width:0}
+details.filtro-data{margin-top:12px;border-top:1px solid var(--linha);padding-top:10px}
+details.filtro-data summary{cursor:pointer;font-weight:600;color:var(--suave)}
+@media(max-width:640px){
+  #avisos{bottom:8px;width:calc(100vw - 16px);max-width:none}
+  .lembrete{max-width:none;width:100%;box-shadow:0 -4px 18px rgba(0,0,0,.25)}
+  .linha>div,.linha>.busca-grande{flex:1 1 100%}
+  table.empilha{display:block;min-width:0}
+  table.empilha thead{display:none}
+  table.empilha tbody,table.empilha tfoot{display:block}
+  table.empilha tr{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding:12px 2px;border-bottom:1px solid var(--linha)}
+  table.empilha td{display:flex;gap:6px;padding:0;border:0;font-size:.92rem;text-align:left}
+  table.empilha td:first-child{flex:1 1 100%;font-weight:700;font-size:1rem}
+  table.empilha td[data-rotulo]:not(:first-child)::before{content:attr(data-rotulo) ":";color:var(--suave);font-weight:600}
+  table.empilha td:has(.tag)::before{content:none!important}
+  table.empilha td:empty{display:none}
+  table.empilha td.num{text-align:left}
+  table.empilha td.obs-curta{flex:1 1 100%;color:var(--suave)}
+  table.empilha td.rapido{flex:1 1 100%}
+  table.empilha td.rapido::before{content:none!important}
+}
 .subabas{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
 .subabas button{border:2px solid var(--linha);background:#fff;border-radius:999px;padding:7px 14px;font-weight:600;cursor:pointer;color:var(--suave)}
 .subabas button[aria-current=true]{border-color:var(--laranja);color:var(--tinta);background:#fff4e8}
@@ -234,6 +256,6 @@ details.avancado summary{cursor:pointer;font-weight:600;color:var(--suave)}
 <body>
 <div id="app"><div class="carregando carregando-tela" role="status"><div class="carregando-logo"><img src="img/logo-rc.png" alt="Rede Confia"></div><span>Carregando…</span></div></div>
 <div id="avisos" aria-live="polite"></div>
-<script type="module" src="app.js?v=20261222g"></script>
+<script type="module" src="app.js?v=20261222h"></script>
 </body>
 </html>

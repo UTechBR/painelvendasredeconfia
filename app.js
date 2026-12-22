@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261222g';
-import * as L from './logic.js?v=20261222g';
-import { lerXlsx } from './xlsx.js?v=20261222g';
-import { iniciarRede } from './fundo.js?v=20261222g';
-import { bmgApi } from './bmg-config.js?v=20261222g';
-import { blocoBmg } from './bmg.js?v=20261222g';
-import { nvApi } from './nv-config.js?v=20261222g';
+import { firebaseConfig } from './firebase-config.js?v=20261222h';
+import * as L from './logic.js?v=20261222h';
+import { lerXlsx } from './xlsx.js?v=20261222h';
+import { iniciarRede } from './fundo.js?v=20261222h';
+import { bmgApi } from './bmg-config.js?v=20261222h';
+import { blocoBmg } from './bmg.js?v=20261222h';
+import { nvApi } from './nv-config.js?v=20261222h';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -34,7 +34,7 @@ const estado = {
   dist: { modo: 'lojas', loja: '', lote: '', fonte: '', plano: {} },
   rel: { produto: '', lote: '' },
   rank: { produto: '', periodo: 'mes', modo: 'lojas' },
-  painel: { mes: '', status: '', limite: 25 }, abriuPainel: false,
+  painel: { mes: '', status: '', limite: 10 }, abriuPainel: false,
   cobranca: null, cobrancas: new Map(), nExpirados: 0,
   roteiros: [], rot: { id: null, pagina: 1, busca: '', paginas: null, chave: '', carregando: false, erro: false },
   desinscrever: [], modais: 0, renderPendente: false, timerInatividade: null,
@@ -786,6 +786,15 @@ function telaApp() {
   renderConteudo();
 }
 
+// No celular, tabelas marcadas como "empilha" viram uma lista de cartões; cada célula leva o nome da coluna.
+function rotularTabelas(raiz) {
+  raiz.querySelectorAll('table.empilha').forEach((t) => {
+    if (!t.tHead?.rows[0]) return;
+    const nomes = [...t.tHead.rows[0].cells].map((c) => c.textContent.trim());
+    t.querySelectorAll('tbody tr').forEach((tr) => [...tr.cells].forEach((td, i) => { if (nomes[i]) td.dataset.rotulo = nomes[i]; }));
+  });
+}
+
 function renderConteudo() {
   const c = document.getElementById('conteudo');
   if (!c || !estado.me) return;
@@ -795,6 +804,7 @@ function renderConteudo() {
   limpar(c);
   const views = { painel: viewPainel, leads: viewLeads, distribuir: viewDistribuir, relatorio: viewRelatorio, ranking: viewRanking, roteiro: viewRoteiro, importar: viewImportar, equipe: viewEquipe, cadastros: viewCadastros };
   c.append(views[estado.aba]());
+  rotularTabelas(c);
   window.scrollTo(0, y);
   atualizarFaixa();
   atualizarCobranca();
@@ -865,10 +875,10 @@ function viewPainel() {
     h('div', { class: 'linha' }, h('div', {}, h('label', { text: 'Mês' }), h('select', { onchange: (e) => { p.mes = e.target.value; renderConteudo(); } },
       h('option', { value: '*', text: 'Todos os meses', selected: p.mes === '*' }), meses.map((m) => h('option', { value: m, text: nomeMes(m), selected: p.mes === m }))))),
     vendasLista.length
-      ? h('div', { class: 'tabela-wrap' }, h('table', {},
-        h('thead', {}, h('tr', {}, h('th', { text: 'Data' }), h('th', { text: 'Cliente' }), h('th', { text: 'Produto' }), h('th', { class: 'num', text: 'Valor' }))),
+      ? h('div', { class: 'tabela-wrap' }, h('table', { class: 'empilha' },
+        h('thead', {}, h('tr', {}, h('th', { text: 'Cliente' }), h('th', { text: 'Data' }), h('th', { text: 'Produto' }), h('th', { class: 'num', text: 'Valor' }))),
         h('tbody', {}, vendasLista.map((l) => h('tr', { class: 'clic', tabindex: '0', onclick: () => abrirFicha(l.id), onkeydown: (e) => { if (e.key === 'Enter') abrirFicha(l.id); } },
-          h('td', { text: dataBr(l.vendaEm) || '—' }), h('td', { text: L.tituloNome(l.nome) }), h('td', {}, h('span', { class: 'tag prod', text: nomeProduto(l.produtoId) })),
+          h('td', { text: L.tituloNome(l.nome) }), h('td', { text: dataBr(l.vendaEm) || '—' }), h('td', {}, h('span', { class: 'tag prod', text: nomeProduto(l.produtoId) })),
           h('td', { class: 'num', text: l.valorVenda != null ? dinheiroBr(Number(l.valorVenda)) : '—' })))),
         h('tfoot', {}, h('tr', {}, h('td', { colspan: '3', text: `${vendasLista.length} venda(s)` }), h('td', { class: 'num', text: totalValor ? dinheiroBr(totalValor) : '' })))))
       : h('p', { class: 'vazio', text: 'Nenhuma venda nesse período.' }));
@@ -877,16 +887,17 @@ function viewPainel() {
   const todos = meus.filter((l) => !p.status || l.status === p.status).sort((a, b) => ultimoMovimentoMs(b) - ultimoMovimentoMs(a));
   const mostrar = todos.slice(0, p.limite);
   const leadsBloco = h('div', { class: 'cartao' }, h('h2', { text: 'Meus leads' }),
-    h('div', { class: 'linha' }, h('div', {}, h('label', { text: 'Situação' }), h('select', { onchange: (e) => { p.status = e.target.value; p.limite = 25; renderConteudo(); } },
+    h('div', { class: 'linha' }, h('div', {}, h('label', { text: 'Situação' }), h('select', { onchange: (e) => { p.status = e.target.value; p.limite = 10; renderConteudo(); } },
       h('option', { value: '', text: `Todas (${meus.length})` }), L.STATUS.map((s) => h('option', { value: s.id, text: `${s.nome} (${meus.filter((l) => l.status === s.id).length})`, selected: p.status === s.id }))))),
     todos.length
-      ? h('div', { class: 'tabela-wrap' }, h('table', {},
-        h('thead', {}, h('tr', {}, h('th', { text: 'Último movimento' }), h('th', { text: 'Cliente' }), h('th', { text: 'Produto' }), h('th', { text: 'Situação' }), h('th', { text: 'Observação' }))),
+      ? h('div', { class: 'tabela-wrap' }, h('table', { class: 'empilha' },
+        h('thead', {}, h('tr', {}, h('th', { text: 'Cliente' }), h('th', { text: 'Produto' }), h('th', { text: 'Situação' }), h('th', { text: 'Último movimento' }), h('th', { text: 'Observação' }))),
         h('tbody', {}, mostrar.map((l) => {
           const ms = ultimoMovimentoMs(l);
           return h('tr', { class: 'clic', tabindex: '0', onclick: () => abrirFicha(l.id), onkeydown: (e) => { if (e.key === 'Enter') abrirFicha(l.id); } },
-            h('td', { text: ms ? new Date(ms).toLocaleDateString('pt-BR') : '—' }), h('td', { text: L.tituloNome(l.nome) }),
+            h('td', { text: L.tituloNome(l.nome) }),
             h('td', {}, h('span', { class: 'tag prod', text: nomeProduto(l.produtoId) })), h('td', {}, h('span', { class: `tag ${l.status}`, text: rotuloLead(l) })),
+            h('td', { text: ms ? new Date(ms).toLocaleDateString('pt-BR') : '—' }),
             h('td', { class: 'obs-curta', text: l.obs || '' }));
         }))))
       : h('p', { class: 'vazio', text: 'Nenhum lead nessa situação.' }),
@@ -940,8 +951,9 @@ function cartaoImportadosPorDia() {
   const vazio = () => ({ total: 0, origens: new Map() });
   const linhas = [[hojeIso, dias.get(hojeIso) || vazio()], [ontemIso, dias.get(ontemIso) || vazio()]];
   const ver = (dia) => { f.dataTipo = 'chegada'; f.de = dia; f.ate = dia; f.limite = LINHAS_POR_PAGINA; renderConteudo(); };
+  if (linhas.every(([, d]) => !d.total)) return h('p', { class: 'dica', style: 'margin:0 0 12px', text: 'Nenhum lead importado hoje nem ontem.' });
   return h('div', { class: 'cartao' }, h('h3', { text: 'Importados hoje e ontem' }),
-    h('div', { class: 'tabela-wrap' }, h('table', {},
+    h('div', { class: 'tabela-wrap' }, h('table', { class: 'empilha' },
       h('thead', {}, h('tr', {}, h('th', { text: 'Dia' }), h('th', { class: 'num', text: 'Importados' }), h('th', { text: 'Origem' }), h('th', {}))),
       h('tbody', {}, linhas.map(([dia, d]) => h('tr', {},
         h('td', {}, dia === hojeIso ? h('strong', { text: `Hoje · ${dataBr(dia)}` }) : `Ontem · ${dataBr(dia)}`),
@@ -1013,7 +1025,7 @@ function viewLeads() {
   const mostrarRapido = !verTudo();
   const mostrarSaque = mostrar.some((l) => L.valorSaque(l.extras));
 
-  const tabela = lista.length ? h('div', { class: 'tabela-wrap' }, h('table', {},
+  const tabela = lista.length ? h('div', { class: 'tabela-wrap' }, h('table', { class: 'empilha' },
     h('thead', {}, h('tr', {},
       h('th', { text: 'Nome' }), h('th', { text: 'CPF' }), h('th', { text: 'Produto' }), h('th', { text: 'Origem' }), mostrarSaque ? h('th', { text: 'Disponível p/ saque' }) : null,
       mostrarLoja ? h('th', { text: 'Loja' }) : null, mostrarConsultor ? h('th', { text: 'Consultor' }) : null, comData ? h('th', { text: nomeData }) : null, h('th', { text: 'Situação' }), mostrarRapido ? h('th', { text: 'Contato rápido' }) : null)),
@@ -1032,7 +1044,8 @@ function viewLeads() {
 
   return h('div', {}, (ehConsultor() || ehSupervisor()) ? h('div', { style: 'margin-bottom:12px' }, botaoProximo()) : null, cards,
     ehAdmin() ? cartaoImportadosPorDia() : null,
-    h('div', { class: 'cartao' }, h('div', { class: 'linha' }, filtros), h('div', { class: 'linha', style: 'margin-top:12px' }, dataFiltros),
+    h('div', { class: 'cartao' }, h('div', { class: 'linha' }, filtros),
+      h('details', { class: 'filtro-data', open: comData }, h('summary', { text: comData ? 'Filtro de data ligado' : 'Filtrar por data' }), h('div', { class: 'linha', style: 'margin-top:10px' }, dataFiltros)),
       ehAdmin() ? h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn sec peq', onclick: () => exportarLeads(lista), text: `Exportar ${lista.length} leads (CSV)` })) : null),
     h('div', { class: 'cartao' }, tabela,
       lista.length > mostrar.length ? h('p', {}, h('button', { class: 'btn sec', onclick: () => { f.limite += LINHAS_POR_PAGINA; renderConteudo(); }, text: `Mostrar mais (${lista.length - mostrar.length} restantes)` })) : null));
@@ -2498,7 +2511,7 @@ function viewImportar() {
   const contagemLote = new Map();
   leadsLista().forEach((l) => contagemLote.set(l.loteId, (contagemLote.get(l.loteId) || 0) + 1));
   const listaLotes = estado.lotes.length ? h('div', { class: 'cartao' }, h('h3', { text: 'Lotes importados' }),
-    h('div', { class: 'tabela-wrap' }, h('table', {},
+    h('div', { class: 'tabela-wrap' }, h('table', { class: 'empilha' },
       h('thead', {}, h('tr', {}, h('th', { text: 'Lote' }), h('th', { class: 'num', text: 'Leads' }), h('th', {}))),
       h('tbody', {}, estado.lotes.map((lt) => h('tr', {},
         h('td', { text: lt.nome }),
@@ -2622,7 +2635,7 @@ function viewEquipe() {
     h('td', {}, L.podeGerenciar({ ...me, ativo: true }, u) ? h('button', { class: 'btn sec peq', onclick: () => redefinirSenha(u), text: 'Redefinir senha' }) : null,
       ehAdmin() ? [' ', h('button', { class: 'btn sec peq', onclick: () => abrirEditarUsuario(u), text: 'Editar' }), ' ', h('button', { class: 'btn sec peq', onclick: () => alternarAtivo(u), text: u.ativo ? 'Desativar' : 'Ativar' })] : null)));
   return h('div', {}, h('div', { class: 'cartao' }, h('h2', { text: 'Equipe' }), cab,
-    linhas.length ? h('div', { class: 'tabela-wrap' }, h('table', {},
+    linhas.length ? h('div', { class: 'tabela-wrap' }, h('table', { class: 'empilha' },
       h('thead', {}, h('tr', {}, ['Nome', 'Usuário', 'Cargo', 'Loja', 'Situação', ''].map((t) => h('th', { text: t })))), h('tbody', {}, linhas))) : h('p', { class: 'vazio', text: 'Ninguém cadastrado ainda.' })));
 }
 
