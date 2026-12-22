@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261222b';
-import * as L from './logic.js?v=20261222b';
-import { lerXlsx } from './xlsx.js?v=20261222b';
-import { iniciarRede } from './fundo.js?v=20261222b';
-import { bmgApi } from './bmg-config.js?v=20261222b';
-import { blocoBmg } from './bmg.js?v=20261222b';
-import { nvApi } from './nv-config.js?v=20261222b';
+import { firebaseConfig } from './firebase-config.js?v=20261222c';
+import * as L from './logic.js?v=20261222c';
+import { lerXlsx } from './xlsx.js?v=20261222c';
+import { iniciarRede } from './fundo.js?v=20261222c';
+import { bmgApi } from './bmg-config.js?v=20261222c';
+import { blocoBmg } from './bmg.js?v=20261222c';
+import { nvApi } from './nv-config.js?v=20261222c';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -2046,21 +2046,30 @@ function cartaoPassarConsultor() {
   const para = h('select', {}, h('option', { value: '', text: 'Escolha…' }), pessoas.map((u) => h('option', { value: u.id, text: nomeComLoja(u), selected: u.id === achar(/^iara/) })));
   const tempo = h('select', {}, [[4, 'Parados há mais de 4 horas'], [2, 'Parados há mais de 2 horas'], [8, 'Parados há mais de 8 horas'], [24, 'Parados há mais de 24 horas'], [0, 'Qualquer tempo']].map(([v, t]) => h('option', { value: String(v), text: t })));
   const prod = h('select', {}, h('option', { value: '', text: 'Todos os produtos' }), estado.produtos.map((p) => h('option', { value: p.id, text: p.nome })));
+  const qtd = h('input', { type: 'number', min: '1', step: '1', inputmode: 'numeric', placeholder: 'Todos', 'aria-label': 'Quantos leads passar' });
   const resumo = h('p', {});
   const botao = h('button', { class: 'btn', text: 'Passar leads' });
-  const lista = () => L.leadsParaPassar(leadsLista(), { deConsultorId: de.value, paraConsultorId: para.value, horas: Number(tempo.value), produtoId: prod.value });
+  const candidatos = () => L.leadsParaPassar(leadsLista(), { deConsultorId: de.value, paraConsultorId: para.value, horas: Number(tempo.value), produtoId: prod.value });
+  // com quantidade, vão primeiro os que esperam há mais tempo
+  const lista = () => {
+    const c = candidatos();
+    const n = Math.floor(Number(qtd.value));
+    return n >= 1 && n < c.length ? [...c].sort((a, b) => (L.desdeComConsultor(a) ?? 0) - (L.desdeComConsultor(b) ?? 0)).slice(0, n) : c;
+  };
   const atualizar = () => {
     if (!estado.leadsPronto) { resumo.textContent = 'Carregando os leads…'; botao.disabled = true; return; }
     const f = lista();
+    const total = candidatos().length;
     const porPessoa = {};
     f.forEach((l) => { const n = nomeUsuario(l.consultorId); porPessoa[n] = (porPessoa[n] || 0) + 1; });
     const quem = Object.entries(porPessoa).sort((a, b) => b[1] - a[1]);
     resumo.textContent = f.length
-      ? `${f.length} ${f.length === 1 ? 'lead não contatado' : 'leads não contatados'}: ${quem.slice(0, 8).map(([k, v]) => `${k} ${v}`).join(', ')}${quem.length > 8 ? '…' : ''}.`
+      ? `${f.length < total ? `Vão ${f.length} de ${total}` : `${f.length}`} ${f.length === 1 ? 'lead não contatado' : 'leads não contatados'}: ${quem.slice(0, 8).map(([k, v]) => `${k} ${v}`).join(', ')}${quem.length > 8 ? '…' : ''}.`
       : 'Nenhum lead não contatado nessas condições.';
     botao.disabled = !para.value || !f.length;
   };
   [de, para, tempo, prod].forEach((e) => e.addEventListener('change', atualizar));
+  qtd.addEventListener('input', atualizar);
   botao.addEventListener('click', async () => {
     const f = lista();
     const dest = usuarioPorId(para.value);
@@ -2082,7 +2091,7 @@ function cartaoPassarConsultor() {
   return h('div', { class: 'cartao' }, h('h3', { text: 'Passar leads não contatados para outro consultor' }),
     h('p', { class: 'dica', text: 'Pega os leads "Não contatado" (de um consultor ou de todos) e passa para o consultor que você escolher, junto com a loja dele. Para tirar só os que ninguém atendeu, deixe "Parados há mais de 4 horas"; para levar tudo de uma pessoa, escolha "Qualquer tempo".' }),
     h('div', { class: 'linha' }, campo('Tirar de', de), campo('Há quanto tempo', tempo), campo('Produto', prod)),
-    h('div', { class: 'linha' }, campo('Passar para', para)),
+    h('div', { class: 'linha' }, campo('Passar para', para), campo('Quantos passar', qtd, 'Vazio = todos. Com número, vão primeiro os que esperam há mais tempo.')),
     resumo, h('div', { class: 'acoes' }, botao));
 }
 
