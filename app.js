@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261222a';
-import * as L from './logic.js?v=20261222a';
-import { lerXlsx } from './xlsx.js?v=20261222a';
-import { iniciarRede } from './fundo.js?v=20261222a';
-import { bmgApi } from './bmg-config.js?v=20261222a';
-import { blocoBmg } from './bmg.js?v=20261222a';
-import { nvApi } from './nv-config.js?v=20261222a';
+import { firebaseConfig } from './firebase-config.js?v=20261222b';
+import * as L from './logic.js?v=20261222b';
+import { lerXlsx } from './xlsx.js?v=20261222b';
+import { iniciarRede } from './fundo.js?v=20261222b';
+import { bmgApi } from './bmg-config.js?v=20261222b';
+import { blocoBmg } from './bmg.js?v=20261222b';
+import { nvApi } from './nv-config.js?v=20261222b';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -2036,6 +2036,56 @@ function cartaoLimparFila() {
     h('div', { class: 'linha' }, de.c, para.c), resumo, h('div', { class: 'acoes' }, botao));
 }
 
+// Passa leads "Não contatado" de um consultor (ou de todos) para outro consultor e para a loja dele; dá para pegar só os parados há X horas (só admin).
+function cartaoPassarConsultor() {
+  if (!ehAdmin()) return null;
+  const pessoas = estado.usuarios.filter((u) => u.ativo && (u.role === 'consultor' || u.role === 'supervisor'));
+  const achar = (re) => pessoas.find((u) => re.test(L.slug(u.nome)))?.id || '';
+  const nomeComLoja = (u) => `${u.nome} · ${nomeLoja(u.lojaId)}`;
+  const de = h('select', {}, h('option', { value: '', text: 'Todos os consultores' }), pessoas.map((u) => h('option', { value: u.id, text: nomeComLoja(u) })));
+  const para = h('select', {}, h('option', { value: '', text: 'Escolha…' }), pessoas.map((u) => h('option', { value: u.id, text: nomeComLoja(u), selected: u.id === achar(/^iara/) })));
+  const tempo = h('select', {}, [[4, 'Parados há mais de 4 horas'], [2, 'Parados há mais de 2 horas'], [8, 'Parados há mais de 8 horas'], [24, 'Parados há mais de 24 horas'], [0, 'Qualquer tempo']].map(([v, t]) => h('option', { value: String(v), text: t })));
+  const prod = h('select', {}, h('option', { value: '', text: 'Todos os produtos' }), estado.produtos.map((p) => h('option', { value: p.id, text: p.nome })));
+  const resumo = h('p', {});
+  const botao = h('button', { class: 'btn', text: 'Passar leads' });
+  const lista = () => L.leadsParaPassar(leadsLista(), { deConsultorId: de.value, paraConsultorId: para.value, horas: Number(tempo.value), produtoId: prod.value });
+  const atualizar = () => {
+    if (!estado.leadsPronto) { resumo.textContent = 'Carregando os leads…'; botao.disabled = true; return; }
+    const f = lista();
+    const porPessoa = {};
+    f.forEach((l) => { const n = nomeUsuario(l.consultorId); porPessoa[n] = (porPessoa[n] || 0) + 1; });
+    const quem = Object.entries(porPessoa).sort((a, b) => b[1] - a[1]);
+    resumo.textContent = f.length
+      ? `${f.length} ${f.length === 1 ? 'lead não contatado' : 'leads não contatados'}: ${quem.slice(0, 8).map(([k, v]) => `${k} ${v}`).join(', ')}${quem.length > 8 ? '…' : ''}.`
+      : 'Nenhum lead não contatado nessas condições.';
+    botao.disabled = !para.value || !f.length;
+  };
+  [de, para, tempo, prod].forEach((e) => e.addEventListener('change', atualizar));
+  botao.addEventListener('click', async () => {
+    const f = lista();
+    const dest = usuarioPorId(para.value);
+    if (!f.length || !dest) return;
+    const texto = `Passar ${f.length} ${f.length === 1 ? 'lead' : 'leads'} para ${dest.nome} (${nomeLoja(dest.lojaId)}). Eles continuam como "Não contatado" e o relógio deles recomeça com ${dest.nome}. Leads em atendimento, vendidos, perdidos e indicações não são mexidos.`;
+    if (!(await confirmar('Passar leads para outro consultor', texto, 'Passar leads'))) return;
+    botao.disabled = true;
+    try {
+      const mudanca = { consultorId: dest.id, atribuidoEm: serverTimestamp(), ...(dest.lojaId ? { lojaId: dest.lojaId } : {}) };
+      await gravarEmLotes(f.map((l) => [doc(db, 'leads', l.id), mudanca, 'update']));
+      aviso(`Pronto: ${f.length} ${f.length === 1 ? 'lead passou' : 'leads passaram'} para ${dest.nome}.`);
+    } catch (e) {
+      console.error('passar leads', e?.code || e);
+      aviso('Parou no meio. Abra de novo e repita: o que já foi passado continua passado.', 'erro');
+    }
+    atualizar();
+  });
+  atualizar();
+  return h('div', { class: 'cartao' }, h('h3', { text: 'Passar leads não contatados para outro consultor' }),
+    h('p', { class: 'dica', text: 'Pega os leads "Não contatado" (de um consultor ou de todos) e passa para o consultor que você escolher, junto com a loja dele. Para tirar só os que ninguém atendeu, deixe "Parados há mais de 4 horas"; para levar tudo de uma pessoa, escolha "Qualquer tempo".' }),
+    h('div', { class: 'linha' }, campo('Tirar de', de), campo('Há quanto tempo', tempo), campo('Produto', prod)),
+    h('div', { class: 'linha' }, campo('Passar para', para)),
+    resumo, h('div', { class: 'acoes' }, botao));
+}
+
 // Tira de uma loja os leads de produto que ela não recebe (ex.: Pará de Minas só CNC) e divide entre as outras lojas que recebem o produto (só admin).
 function cartaoForaDaLoja() {
   if (!ehAdmin()) return null;
@@ -2459,7 +2509,7 @@ function viewImportar() {
 
   estado.importarEmUso = false;
   [produto, origem, arquivo, arquivoNv, destino, atualizarExist, liberarApagados].forEach((el) => el.addEventListener('change', () => { estado.importarEmUso = true; analisar(); }));
-  return h('div', {}, cartaoPlura(), cartaoLimparFila(), cartaoForaDaLoja(), cartaoLeadsManuais(), h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
+  return h('div', {}, cartaoPlura(), cartaoLimparFila(), cartaoForaDaLoja(), cartaoPassarConsultor(), cartaoLeadsManuais(), h('div', { class: 'cartao' }, h('h2', { text: 'Passo 1 · Higienizar no Nova Vida' }),
     h('p', { class: 'dica', text: 'Suba a planilha do fornecedor (ou só os CPFs). Eu tiro os inválidos, os repetidos e quem já está na base, e te dou a lista de CPFs para o Nova Vida.' }),
     campo('Planilha do fornecedor ou lista de CPFs (.xlsx ou .csv)', arqCpfs), saidaCpfs),
   h('div', { class: 'cartao' }, h('h2', { text: 'Passo 2 · Importar leads' }),

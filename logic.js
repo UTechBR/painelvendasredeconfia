@@ -827,6 +827,28 @@ export function destinoDosLeads(total, destino, lojaIds) {
 }
 
 // Loja que só recebe alguns produtos (ex.: só CNC): loja.produtos = ['cnc']. Vazio ou ausente = recebe todos.
+// Desde quando o lead está com o consultor: passado a ele; sem isso, envio à loja; sem isso, importação. Nulo = gravação acabando de sair daqui (conta como agora).
+export function desdeComConsultor(l, agora = Date.now()) {
+  for (const campo of ['atribuidoEm', 'enviadoEm', 'criadoEm']) {
+    if (l[campo] === undefined) continue;
+    return msDe(l[campo]) ?? agora;
+  }
+  return null;
+}
+// Leads "Não contatado" que estão com consultor e podem passar para outro.
+// deConsultorId vazio = de qualquer consultor; horas = só os parados há pelo menos essa quantidade de horas (0 = qualquer tempo).
+// Indicação não é mexida; nem o que já está com o consultor de destino.
+export function leadsParaPassar(leads, { deConsultorId = '', paraConsultorId = '', horas = 0, produtoId = '', agora = Date.now() } = {}) {
+  return leads.filter((l) => {
+    if (l.indicacao || l.status !== 'novo' || !l.consultorId) return false;
+    if (deConsultorId && l.consultorId !== deConsultorId) return false;
+    if (paraConsultorId && l.consultorId === paraConsultorId) return false;
+    if (produtoId && l.produtoId !== produtoId) return false;
+    if (horas > 0) { const desde = desdeComConsultor(l, agora); if (desde === null || agora - desde < horas * 3600000) return false; }
+    return true;
+  });
+}
+
 export const lojaAceita = (loja, produtoId) => { const p = loja?.produtos; return !Array.isArray(p) || p.length === 0 || p.includes(produtoId); };
 export const lojasQueAceitam = (lojas, produtoId) => lojas.filter((l) => lojaAceita(l, produtoId));
 
