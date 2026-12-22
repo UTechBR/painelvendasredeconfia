@@ -157,7 +157,7 @@ export function detectarColunas(cabecalho) {
   // telefone separado em DDD + número (ex.: DDDCEL1 + CEL1); o primeiro par que existir na planilha vale
   let ddd = -1;
   let tel = -1;
-  for (const [reDdd, reTel] of [[/^ddd ?cel ?1$/, /^cel ?1$/], [/^ddd ?cel$/, /^cel$/], [/^ddd ?1$/, /^fone ?1$/], [/^ddd$/, /^(fone|telefone|celular)$/]]) {
+  for (const [reDdd, reTel] of [[/^ddd ?cel ?1$/, /^cel ?1$/], [/^ddd ?(cel|celular)$/, /^(cel|celular)$/], [/^ddd ?1$/, /^(fone|telefone) ?1$/], [/^ddd$/, /^(fone|telefone|celular)$/]]) {
     const a = n.findIndex((c) => reDdd.test(c));
     const b = n.findIndex((c) => reTel.test(c));
     if (a >= 0 && b >= 0) { ddd = a; tel = b; usados.add(a); usados.add(b); break; }
@@ -169,9 +169,9 @@ export function detectarColunas(cabecalho) {
   // demais telefones da planilha (FONE 2…9, TELEFONE 3, CEL 4, DDDCEL3 + CEL3…): todos vão para a ficha
   const fones = [];
   if (tel2 >= 0) fones.push({ ddd: ddd2, tel: tel2 });
-  for (let k = 2; k <= MAX_TELEFONES + 1; k++) {
+  for (let k = 1; k <= MAX_TELEFONES + 1; k++) {
     if (k === 2 && tel2 >= 0) continue;
-    const reDdd = new RegExp(`^ddd ?cel ?${k}$`);
+    const reDdd = new RegExp(`^ddd ?(cel ?)?${k}$`);
     const reCel = new RegExp(`^(cel|celular|fone|telefone|whatsapp|whats) ?${k}$`);
     const b = n.findIndex((c, idx) => reCel.test(c) && !usados.has(idx));
     if (b < 0) continue;
@@ -180,6 +180,9 @@ export function detectarColunas(cabecalho) {
     if (a >= 0) usados.add(a);
     fones.push({ ddd: a, tel: b });
   }
+  // "Telefone Cliente": número que já vem completo, com DDD (o repetido é descartado depois)
+  const completo = n.findIndex((c, idx) => c === 'telefone cliente' && !usados.has(idx));
+  if (completo >= 0) { usados.add(completo); fones.push({ ddd: -1, tel: completo }); }
   const extras = n.map((c, i) => i).filter((i) => !usados.has(i) && n[i] !== '');
   return { nome, cpf, tel, ddd, tel2, ddd2, fones, extras };
 }
@@ -193,7 +196,7 @@ export const ROTULOS_GENERICOS = {
   matricula: ['Matrícula', null], idade: ['Idade', null], autoarquia: ['Órgão', 'titulo'], zap: ['WhatsApp', 'simnao'],
   convenio: ['Convênio', null], 'produto consultado': ['Produto consultado', null], emprestimo: ['Margem', 'dinheiro'],
   'margem disponivel': ['Margem', 'dinheiro'], 'valor beneficio': ['Valor do benefício', 'dinheiro'], 'nome mae': ['Nome da mãe', 'titulo'],
-  municipio: ['Cidade', 'titulo'], sexo: ['Sexo', 'sexo'], email1: ['E-mail', 'minusc'], email2: ['E-mail 2', 'minusc'], email3: ['E-mail 3', 'minusc'],
+  'vlr limite disponivel saque': ['Disponível para saque', 'dinheiro'], municipio: ['Cidade', 'titulo'], sexo: ['Sexo', 'sexo'], email1: ['E-mail', 'minusc'], email2: ['E-mail 2', 'minusc'], email3: ['E-mail 3', 'minusc'],
 };
 // Ao atualizar um lead antigo: tira as chaves com o nome cru da planilha quando a versão com nome bonito já veio junto.
 export function limparRotulosAntigos(extras, novos) {
@@ -484,6 +487,7 @@ export function unirComRetornoNv(linhasForn, linhasNv) {
 // Como a ficha agrupa os campos guardados em lead.extras (o que não estiver aqui vai para "Outras informações").
 export const GRUPOS_FICHA = [
   { titulo: 'Oferta', chaves: ['Parcela', 'Taxa', 'Banco da oferta', 'Simulação em', 'Margem', 'Margem disponível', 'Elegível', 'Garantia', 'Alertas', 'Válido até'] },
+  { titulo: 'Cartão', chaves: ['Status da conta', 'Utilização da conta', 'Saldo da conta', 'Faixa de limite', 'Apto', 'Limite da conta', 'Disponível total'] },
   { titulo: 'Contato', chaves: ['Telefone 2', 'Telefone 3', 'Telefone 4', 'Telefone 5', 'Telefone 6', 'Telefone 7', 'Telefone 8', 'Telefone (sem DDD)', 'Melhor horário para ligar', 'E-mail', 'E-mail 2', 'E-mail 3'] },
   { titulo: 'Perfil', chaves: ['Nome da mãe', 'Nascimento', 'Data de nascimento', 'Sexo', 'Renda estimada', 'Profissão provável', 'Fonte de renda', 'Faixa de renda', 'Classe econômica', 'Possui veículo', 'Possui imóvel'] },
   { titulo: 'Endereço', chaves: ['Endereço', 'Bairro', 'Cidade', 'CEP', 'Outro endereço'] },
@@ -491,7 +495,9 @@ export const GRUPOS_FICHA = [
   { titulo: 'Vínculo', chaves: ['Empresa (vínculo)', 'CNPJ do vínculo', 'Empregador', 'CNPJ do empregador', 'Matrícula', 'Data de admissão', 'PEP'] },
 ];
 // Campos que a ficha mostra fora dos grupos (etiquetas ao lado do telefone, idade no cabeçalho), não como linha.
-export const CHAVES_SO_ETIQUETA = ['Procon (telefone 1)', 'WhatsApp (telefone 1)', 'Procon (telefone 2)', 'Idade', 'Valor do empréstimo', 'Prazo'];
+export const CHAVES_SO_ETIQUETA = ['Procon (telefone 1)', 'WhatsApp (telefone 1)', 'Procon (telefone 2)', 'Idade', 'Valor do empréstimo', 'Prazo', 'Disponível para saque', 'Vlr Limite Disponivel Saque'];
+// Valor de saque disponível (base de saque complementar): vem com nome bonito ou, na importação com colunas relacionadas, com o nome da planilha.
+export const valorSaque = (extras) => (extras?.['Disponível para saque'] || extras?.['Vlr Limite Disponivel Saque'] || '');
 
 export function agruparExtras(extras) {
   const resto = { ...(extras || {}) };
@@ -657,6 +663,7 @@ export function prepararLeads(linhas, { produtoId, loteId, origem, existentes = 
       const v = formatarExtra(l[idx], formato);
       if (!v) continue;
       if (/^Telefone \d$/.test(rotulo) && /^0*$/.test(soDigitos(v))) continue; // "0" = sem telefone
+      if (rotulo === 'Espécie do benefício' && /^0*$/.test(soDigitos(v))) continue; // "0" = sem espécie
       extras[rotulo] = v;
     }
     if (iMargem >= 0) { const mt = limparTexto(l[iMargem]); if (mt && numeroBr(mt) !== null) extras.Margem = formatarExtra(mt, 'dinheiro'); }

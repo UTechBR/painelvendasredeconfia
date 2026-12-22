@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261221a';
-import * as L from './logic.js?v=20261221a';
-import { lerXlsx } from './xlsx.js?v=20261221a';
-import { iniciarRede } from './fundo.js?v=20261221a';
-import { bmgApi } from './bmg-config.js?v=20261221a';
-import { blocoBmg } from './bmg.js?v=20261221a';
-import { nvApi } from './nv-config.js?v=20261221a';
+import { firebaseConfig } from './firebase-config.js?v=20261222a';
+import * as L from './logic.js?v=20261222a';
+import { lerXlsx } from './xlsx.js?v=20261222a';
+import { iniciarRede } from './fundo.js?v=20261222a';
+import { bmgApi } from './bmg-config.js?v=20261222a';
+import { blocoBmg } from './bmg.js?v=20261222a';
+import { nvApi } from './nv-config.js?v=20261222a';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -1011,16 +1011,18 @@ function viewLeads() {
   const mostrarLoja = verTudo();
   const mostrarConsultor = !ehConsultor();
   const mostrarRapido = !verTudo();
+  const mostrarSaque = mostrar.some((l) => L.valorSaque(l.extras));
 
   const tabela = lista.length ? h('div', { class: 'tabela-wrap' }, h('table', {},
     h('thead', {}, h('tr', {},
-      h('th', { text: 'Nome' }), h('th', { text: 'CPF' }), h('th', { text: 'Produto' }), h('th', { text: 'Origem' }),
+      h('th', { text: 'Nome' }), h('th', { text: 'CPF' }), h('th', { text: 'Produto' }), h('th', { text: 'Origem' }), mostrarSaque ? h('th', { text: 'Disponível p/ saque' }) : null,
       mostrarLoja ? h('th', { text: 'Loja' }) : null, mostrarConsultor ? h('th', { text: 'Consultor' }) : null, comData ? h('th', { text: nomeData }) : null, h('th', { text: 'Situação' }), mostrarRapido ? h('th', { text: 'Contato rápido' }) : null)),
     h('tbody', {}, mostrar.map((l) => h('tr', { class: 'clic', tabindex: '0', onclick: () => abrirFicha(l.id), onkeydown: (e) => { if (e.key === 'Enter') abrirFicha(l.id); } },
       h('td', {}, l.nome, duplicados.has(`${l.produtoId}_${l.cpf}`) ? [' ', h('span', { class: 'tag alerta', text: 'CPF repetido' })] : null),
       h('td', { text: L.mascararCpf(l.cpf) }),
       h('td', {}, h('span', { class: 'tag prod', text: nomeProduto(l.produtoId) })),
       h('td', { text: l.origem || '' }),
+      mostrarSaque ? h('td', { class: 'valor-saque', text: L.valorSaque(l.extras) || '—' }) : null,
       mostrarLoja ? h('td', { text: l.lojaId ? nomeLoja(l.lojaId) : 'A distribuir' }) : null,
       mostrarConsultor ? h('td', { text: l.consultorId ? nomeUsuario(l.consultorId) : '—' }) : null,
       comData ? h('td', { text: dataBr(L.diaDoLead(l, f.dataTipo, estado.me.role)) }) : null,
@@ -1153,8 +1155,10 @@ function fichaDados(lead) {
 
   const valorEmp = ex['Valor do empréstimo'];
   const destaque = valorEmp ? h('section', { class: 'ficha-valor' }, h('small', { text: ex.Prazo ? `Valor do empréstimo · ${ex.Prazo}` : 'Valor do empréstimo' }), h('strong', { text: valorEmp })) : null;
+  const saque = L.valorSaque(ex);
+  const destaqueSaque = saque ? h('section', { class: 'ficha-valor' }, h('small', { text: 'Disponível para saque' }), h('strong', { text: saque })) : null;
 
-  const raiz = h('div', {}, cab, contato, destaque,
+  const raiz = h('div', {}, cab, contato, destaqueSaque, destaque,
     h('p', { class: 'ficha-meta' }, meta.map(([k, v], i) => [i ? ' · ' : '', h('b', { text: `${k}: ` }), v])));
 
   const escondeDoCoordenador = ['Contato', 'Endereço', 'Vínculo'];
