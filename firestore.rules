@@ -107,6 +107,10 @@ service cloud.firestore {
         if (logado() && request.auth.uid == uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChange'])
             && request.resource.data.mustChange == false)
+        // a própria pessoa registra o horário do seu último acesso (só esse campo, só com a hora do servidor)
+        || (logado() && request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ultimoAcesso'])
+            && request.resource.data.ultimoAcesso == request.time)
         || ehAdmin();
 
       allow delete: if logado() && request.auth.uid != uid && podeGerenciar(resource.data);

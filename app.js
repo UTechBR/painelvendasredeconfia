@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261222h';
-import * as L from './logic.js?v=20261222h';
-import { lerXlsx } from './xlsx.js?v=20261222h';
-import { iniciarRede } from './fundo.js?v=20261222h';
-import { bmgApi } from './bmg-config.js?v=20261222h';
-import { blocoBmg } from './bmg.js?v=20261222h';
-import { nvApi } from './nv-config.js?v=20261222h';
+import { firebaseConfig } from './firebase-config.js?v=20261222i';
+import * as L from './logic.js?v=20261222i';
+import { lerXlsx } from './xlsx.js?v=20261222i';
+import { iniciarRede } from './fundo.js?v=20261222i';
+import { bmgApi } from './bmg-config.js?v=20261222i';
+import { blocoBmg } from './bmg.js?v=20261222i';
+import { nvApi } from './nv-config.js?v=20261222i';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -353,6 +353,7 @@ async function iniciarSessao(user) {
     }
     estado.me = { ...snap.data(), uid: user.uid };
     if (estado.me.mustChange) await trocarSenhaObrigatoria();
+    if (estado.me.role !== 'integracao') updateDoc(doc(db, 'usuarios', user.uid), { ultimoAcesso: serverTimestamp() }).catch((e) => console.error('ultimoAcesso', e?.code || e));
     estado.aba = abasDoPerfil()[0];
     iniciarDados();
     telaApp();
@@ -2622,6 +2623,18 @@ async function redefinirSenha(alvo) {
   }
 }
 
+// "hoje 14:32", "ontem 09:10" ou "18/12 16:05"; vazio se a pessoa nunca entrou depois dessa novidade.
+function textoUltimoAcesso(u) {
+  const ms = typeof u.ultimoAcesso?.toMillis === 'function' ? u.ultimoAcesso.toMillis() : null;
+  if (ms === null) return u.role === 'integracao' ? '—' : 'sem registro';
+  const d = new Date(ms);
+  const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const dia = L.diaLocal(ms);
+  if (dia === hoje()) return `hoje ${hora}`;
+  if (dia === L.diaLocal(Date.now() - 86400000)) return `ontem ${hora}`;
+  return `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hora}`;
+}
+
 function viewEquipe() {
   const me = estado.me;
   const lista = estado.usuarios.filter((u) => u.id !== me.id);
@@ -2632,11 +2645,12 @@ function viewEquipe() {
     h('td', { text: u.nome }), h('td', { text: u.usuario }), h('td', { text: L.PAPEIS[u.role] }),
     h('td', { text: u.lojaId ? nomeLoja(u.lojaId) : '—' }),
     h('td', {}, h('span', { class: `tag ${u.ativo ? 'venda' : 'perdido'}`, text: u.ativo ? 'Ativo' : 'Inativo' }), u.mustChange ? [' ', h('span', { class: 'tag alerta', text: 'Não entrou ainda' })] : null),
+    h('td', { text: textoUltimoAcesso(u) }),
     h('td', {}, L.podeGerenciar({ ...me, ativo: true }, u) ? h('button', { class: 'btn sec peq', onclick: () => redefinirSenha(u), text: 'Redefinir senha' }) : null,
       ehAdmin() ? [' ', h('button', { class: 'btn sec peq', onclick: () => abrirEditarUsuario(u), text: 'Editar' }), ' ', h('button', { class: 'btn sec peq', onclick: () => alternarAtivo(u), text: u.ativo ? 'Desativar' : 'Ativar' })] : null)));
   return h('div', {}, h('div', { class: 'cartao' }, h('h2', { text: 'Equipe' }), cab,
     linhas.length ? h('div', { class: 'tabela-wrap' }, h('table', { class: 'empilha' },
-      h('thead', {}, h('tr', {}, ['Nome', 'Usuário', 'Cargo', 'Loja', 'Situação', ''].map((t) => h('th', { text: t })))), h('tbody', {}, linhas))) : h('p', { class: 'vazio', text: 'Ninguém cadastrado ainda.' })));
+      h('thead', {}, h('tr', {}, ['Nome', 'Usuário', 'Cargo', 'Loja', 'Situação', 'Último acesso', ''].map((t) => h('th', { text: t })))), h('tbody', {}, linhas))) : h('p', { class: 'vazio', text: 'Ninguém cadastrado ainda.' })));
 }
 
 async function alternarAtivo(u) {
