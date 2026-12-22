@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261222i';
-import * as L from './logic.js?v=20261222i';
-import { lerXlsx } from './xlsx.js?v=20261222i';
-import { iniciarRede } from './fundo.js?v=20261222i';
-import { bmgApi } from './bmg-config.js?v=20261222i';
-import { blocoBmg } from './bmg.js?v=20261222i';
-import { nvApi } from './nv-config.js?v=20261222i';
+import { firebaseConfig } from './firebase-config.js?v=20261222j';
+import * as L from './logic.js?v=20261222j';
+import { lerXlsx } from './xlsx.js?v=20261222j';
+import { iniciarRede } from './fundo.js?v=20261222j';
+import { bmgApi } from './bmg-config.js?v=20261222j';
+import { blocoBmg } from './bmg.js?v=20261222j';
+import { nvApi } from './nv-config.js?v=20261222j';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -353,7 +353,9 @@ async function iniciarSessao(user) {
     }
     estado.me = { ...snap.data(), uid: user.uid };
     if (estado.me.mustChange) await trocarSenhaObrigatoria();
-    if (estado.me.role !== 'integracao') updateDoc(doc(db, 'usuarios', user.uid), { ultimoAcesso: serverTimestamp() }).catch((e) => console.error('ultimoAcesso', e?.code || e));
+    const msAcesso = typeof snap.data().ultimoAcesso?.toMillis === 'function' ? snap.data().ultimoAcesso.toMillis() : null;
+    // no máximo 1 gravação por dia: só registra se o último registro não for de hoje
+    if (estado.me.role !== 'integracao' && (msAcesso === null || L.diaLocal(msAcesso) !== hoje())) updateDoc(doc(db, 'usuarios', user.uid), { ultimoAcesso: serverTimestamp() }).catch((e) => console.error('ultimoAcesso', e?.code || e));
     estado.aba = abasDoPerfil()[0];
     iniciarDados();
     telaApp();
