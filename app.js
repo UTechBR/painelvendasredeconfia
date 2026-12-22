@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261222f';
-import * as L from './logic.js?v=20261222f';
-import { lerXlsx } from './xlsx.js?v=20261222f';
-import { iniciarRede } from './fundo.js?v=20261222f';
-import { bmgApi } from './bmg-config.js?v=20261222f';
-import { blocoBmg } from './bmg.js?v=20261222f';
-import { nvApi } from './nv-config.js?v=20261222f';
+import { firebaseConfig } from './firebase-config.js?v=20261222g';
+import * as L from './logic.js?v=20261222g';
+import { lerXlsx } from './xlsx.js?v=20261222g';
+import { iniciarRede } from './fundo.js?v=20261222g';
+import { bmgApi } from './bmg-config.js?v=20261222g';
+import { blocoBmg } from './bmg.js?v=20261222g';
+import { nvApi } from './nv-config.js?v=20261222g';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -958,7 +958,7 @@ function viewLeads() {
   const porPrioridade = f.ordem === 'prioridade';
   const lista = base.filter((l) => !f.status || l.status === f.status)
     .sort((a, b) => (porPrioridade ? (emAberto(b) - emAberto(a)) || (L.prioridadeLead(b) - L.prioridadeLead(a)) : 0)
-      || ordemStatus(a) - ordemStatus(b) || (a.loteId < b.loteId ? 1 : a.loteId > b.loteId ? -1 : 0) || (a.ord ?? 0) - (b.ord ?? 0));
+      || ordemStatus(a) - ordemStatus(b) || (L.diaRedistribuido(a) < L.diaRedistribuido(b) ? 1 : L.diaRedistribuido(a) > L.diaRedistribuido(b) ? -1 : 0) || (a.loteId < b.loteId ? 1 : a.loteId > b.loteId ? -1 : 0) || (a.ord ?? 0) - (b.ord ?? 0));
   const distribuidos = base.filter((l) => !l.indicacao && l.lojaId);
 
   const cards = h('div', { class: 'cards' },
@@ -2287,8 +2287,12 @@ function viewImportar() {
     const naBase = (p.jaNaBase || []).map((x) => base.get(x.id)).filter(Boolean);
     const mover = naBase.filter((l) => !l.indicacao && l.status === 'novo');
     const cons = consultoresMarcados();
-    const donos = L.rodizio(p.leads.length + mover.length, cons);
-    return { cons, mover, ficam: naBase.length - mover.length, donosNovos: donos.slice(0, p.leads.length), donosMovidos: donos.slice(p.leads.length) };
+    // quem já é de um consultor marcado continua com ele (só ganha a data de hoje); o resto é dividido em rodízio
+    const doMarcado = (l) => cons.find((u) => u.id === l.consultorId);
+    const resto = L.rodizio(p.leads.length + mover.filter((l) => !doMarcado(l)).length, cons);
+    let k = p.leads.length;
+    const donosMovidos = mover.map((l) => doMarcado(l) || resto[k++]);
+    return { cons, mover, ficam: naBase.length - mover.length, donosNovos: resto.slice(0, p.leads.length), donosMovidos };
   }
 
   let ultimaAssinatura = '';
@@ -2440,7 +2444,7 @@ function viewImportar() {
       }, 'set']));
       const atual = new Map(leadsLista().map((x) => [x.id, x]));
       // quem já está na base como "Não contatado" muda de consultor (e de loja); o relógio recomeça com o novo consultor
-      const mudancaDe = new Map((plano?.mover || []).map((l, k) => [l.id, { consultorId: plano.donosMovidos[k].id, lojaId: plano.donosMovidos[k].lojaId, atribuidoEm: serverTimestamp(), lojasPassadas: [] }]));
+      const mudancaDe = new Map((plano?.mover || []).map((l, k) => [l.id, { consultorId: plano.donosMovidos[k].id, lojaId: plano.donosMovidos[k].lojaId, atribuidoEm: serverTimestamp(), enviadoEm: serverTimestamp(), redistribuidoEm: serverTimestamp(), lojasPassadas: [] }]));
       for (const u of (p.atualizacoes || [])) {
         const velho = atual.get(u.id);
         if (!velho) continue;

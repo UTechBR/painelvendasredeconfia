@@ -1091,9 +1091,13 @@ export function diaDoLead(l, tipo, papel = '') {
   if (tipo === 'venda') return doTexto(l.vendaEm);
   if (tipo === 'retorno') return doTexto(l.retornarEm);
   const ordem = papel === 'consultor' ? [l.atribuidoEm, l.enviadoEm, l.criadoEm] : papel === 'supervisor' ? [l.enviadoEm, l.criadoEm] : [l.criadoEm];
-  for (const v of ordem) { const d = doTempo(v); if (d) return d; }
-  return null;
+  // lead passado de um consultor para outro na importação: volta a contar como "chegou hoje" para todos (admin e coordenador também)
+  const redistribuido = doTempo(l.redistribuidoEm);
+  for (const v of ordem) { const d = doTempo(v); if (d) return redistribuido && redistribuido > d ? redistribuido : d; }
+  return redistribuido;
 }
+// Dia (AAAA-MM-DD) em que o lead foi passado para outro consultor; vazio se nunca foi. Serve para mostrar esses leads primeiro.
+export const diaRedistribuido = (l) => { const ms = msDe(l.redistribuidoEm); return ms === null ? '' : diaLocal(ms); };
 
 // de / ate são AAAA-MM-DD (inclusivos); vazio = sem limite. Lead sem a data pedida fica de fora.
 export function filtrarPorData(leads, { tipo = 'chegada', de = '', ate = '', papel = '' } = {}) {
