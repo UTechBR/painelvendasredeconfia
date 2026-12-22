@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261222c';
-import * as L from './logic.js?v=20261222c';
-import { lerXlsx } from './xlsx.js?v=20261222c';
-import { iniciarRede } from './fundo.js?v=20261222c';
-import { bmgApi } from './bmg-config.js?v=20261222c';
-import { blocoBmg } from './bmg.js?v=20261222c';
-import { nvApi } from './nv-config.js?v=20261222c';
+import { firebaseConfig } from './firebase-config.js?v=20261222d';
+import * as L from './logic.js?v=20261222d';
+import { lerXlsx } from './xlsx.js?v=20261222d';
+import { iniciarRede } from './fundo.js?v=20261222d';
+import { bmgApi } from './bmg-config.js?v=20261222d';
+import { blocoBmg } from './bmg.js?v=20261222d';
+import { nvApi } from './nv-config.js?v=20261222d';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -2037,16 +2037,17 @@ function cartaoLimparFila() {
 }
 
 // Passa leads "Não contatado" de um consultor (ou de todos) para outro consultor e para a loja dele; dá para pegar só os parados há X horas (só admin).
+// A tela é refeita quando chegam leads novos; as escolhas ficam guardadas aqui para não voltarem ao padrão sozinhas.
+const escolhaPassar = { de: '', tempo: '4', prod: '', para: '', qtd: '' };
 function cartaoPassarConsultor() {
   if (!ehAdmin()) return null;
   const pessoas = estado.usuarios.filter((u) => u.ativo && (u.role === 'consultor' || u.role === 'supervisor'));
-  const achar = (re) => pessoas.find((u) => re.test(L.slug(u.nome)))?.id || '';
   const nomeComLoja = (u) => `${u.nome} · ${nomeLoja(u.lojaId)}`;
-  const de = h('select', {}, h('option', { value: '', text: 'Todos os consultores' }), pessoas.map((u) => h('option', { value: u.id, text: nomeComLoja(u) })));
-  const para = h('select', {}, h('option', { value: '', text: 'Escolha…' }), pessoas.map((u) => h('option', { value: u.id, text: nomeComLoja(u), selected: u.id === achar(/^iara/) })));
-  const tempo = h('select', {}, [[4, 'Parados há mais de 4 horas'], [2, 'Parados há mais de 2 horas'], [8, 'Parados há mais de 8 horas'], [24, 'Parados há mais de 24 horas'], [0, 'Qualquer tempo']].map(([v, t]) => h('option', { value: String(v), text: t })));
-  const prod = h('select', {}, h('option', { value: '', text: 'Todos os produtos' }), estado.produtos.map((p) => h('option', { value: p.id, text: p.nome })));
-  const qtd = h('input', { type: 'number', min: '1', step: '1', inputmode: 'numeric', placeholder: 'Todos', 'aria-label': 'Quantos leads passar' });
+  const de = h('select', {}, h('option', { value: '', text: 'Todos os consultores' }), pessoas.map((u) => h('option', { value: u.id, text: nomeComLoja(u), selected: u.id === escolhaPassar.de })));
+  const para = h('select', {}, h('option', { value: '', text: 'Escolha…' }), pessoas.map((u) => h('option', { value: u.id, text: nomeComLoja(u), selected: u.id === escolhaPassar.para })));
+  const tempo = h('select', {}, [[4, 'Parados há mais de 4 horas'], [2, 'Parados há mais de 2 horas'], [8, 'Parados há mais de 8 horas'], [24, 'Parados há mais de 24 horas'], [0, 'Qualquer tempo']].map(([v, t]) => h('option', { value: String(v), text: t, selected: String(v) === escolhaPassar.tempo })));
+  const prod = h('select', {}, h('option', { value: '', text: 'Todos os produtos' }), estado.produtos.map((p) => h('option', { value: p.id, text: p.nome, selected: p.id === escolhaPassar.prod })));
+  const qtd = h('input', { type: 'number', min: '1', step: '1', inputmode: 'numeric', placeholder: 'Todos', value: escolhaPassar.qtd, 'aria-label': 'Quantos leads passar' });
   const resumo = h('p', {});
   const botao = h('button', { class: 'btn', text: 'Passar leads' });
   const candidatos = () => L.leadsParaPassar(leadsLista(), { deConsultorId: de.value, paraConsultorId: para.value, horas: Number(tempo.value), produtoId: prod.value });
@@ -2068,8 +2069,9 @@ function cartaoPassarConsultor() {
       : 'Nenhum lead não contatado nessas condições.';
     botao.disabled = !para.value || !f.length;
   };
-  [de, para, tempo, prod].forEach((e) => e.addEventListener('change', atualizar));
-  qtd.addEventListener('input', atualizar);
+  const guardar = () => { Object.assign(escolhaPassar, { de: de.value, tempo: tempo.value, prod: prod.value, para: para.value, qtd: qtd.value }); atualizar(); };
+  [de, para, tempo, prod].forEach((e) => e.addEventListener('change', guardar));
+  qtd.addEventListener('input', guardar);
   botao.addEventListener('click', async () => {
     const f = lista();
     const dest = usuarioPorId(para.value);
