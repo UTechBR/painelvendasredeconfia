@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261230a';
-import * as L from './logic.js?v=20261230a';
-import { lerXlsx } from './xlsx.js?v=20261230a';
-import { iniciarRede } from './fundo.js?v=20261230a';
-import { bmgApi } from './bmg-config.js?v=20261230a';
-import { blocoBmg } from './bmg.js?v=20261230a';
-import { nvApi } from './nv-config.js?v=20261230a';
+import { firebaseConfig } from './firebase-config.js?v=20261230b';
+import * as L from './logic.js?v=20261230b';
+import { lerXlsx } from './xlsx.js?v=20261230b';
+import { iniciarRede } from './fundo.js?v=20261230b';
+import { bmgApi } from './bmg-config.js?v=20261230b';
+import { blocoBmg } from './bmg.js?v=20261230b';
+import { nvApi } from './nv-config.js?v=20261230b';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -1103,8 +1103,8 @@ function chavesDuplicadas() {
 }
 
 function exportarLeads(lista) {
-  const cab = ['Nome', 'CPF', 'Telefone', 'Produto', 'Origem', 'Loja', 'Consultor', 'Situação', 'Motivo', 'Observação'];
-  const linhas = lista.map((l) => L.linhaCsv([l.nome, l.cpf, l.telefone, nomeProduto(l.produtoId), l.origem, l.lojaId ? nomeLoja(l.lojaId) : '', l.consultorId ? nomeUsuario(l.consultorId) : '', rotuloStatus(l.status), l.motivo, l.obs]));
+  const cab = ['Nome', 'CPF', 'Telefone', 'Produto', 'Origem', 'Chegada', 'Loja', 'Consultor', 'Situação', 'Motivo', 'Observação'];
+  const linhas = lista.map((l) => L.linhaCsv([l.nome, l.cpf, l.telefone, nomeProduto(l.produtoId), l.origem, dataBr(L.diaDoLead(l, 'chegada', estado.me.role)), l.lojaId ? nomeLoja(l.lojaId) : '', l.consultorId ? nomeUsuario(l.consultorId) : '', rotuloStatus(l.status), l.motivo, l.obs]));
   baixarCsv(`leads-${hoje()}.csv`, [L.linhaCsv(cab), ...linhas]);
 }
 
