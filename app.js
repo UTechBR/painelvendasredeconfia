@@ -2,13 +2,13 @@
 // Tela + conversa com o Firebase. As regras de negócio ficam em logic.js.
 // IMPORTANTE: quem protege os dados é o arquivo firestore.rules; esta tela só esconde o que a pessoa não pode usar.
 
-import { firebaseConfig } from './firebase-config.js?v=20261223a';
-import * as L from './logic.js?v=20261223a';
-import { lerXlsx } from './xlsx.js?v=20261223a';
-import { iniciarRede } from './fundo.js?v=20261223a';
-import { bmgApi } from './bmg-config.js?v=20261223a';
-import { blocoBmg } from './bmg.js?v=20261223a';
-import { nvApi } from './nv-config.js?v=20261223a';
+import { firebaseConfig } from './firebase-config.js?v=20261230a';
+import * as L from './logic.js?v=20261230a';
+import { lerXlsx } from './xlsx.js?v=20261230a';
+import { iniciarRede } from './fundo.js?v=20261230a';
+import { bmgApi } from './bmg-config.js?v=20261230a';
+import { blocoBmg } from './bmg.js?v=20261230a';
+import { nvApi } from './nv-config.js?v=20261230a';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
   initializeAuth, browserSessionPersistence, inMemoryPersistence, signInWithEmailAndPassword,
@@ -1098,7 +1098,7 @@ const botaoProximo = () => h('button', { class: 'btn', onclick: () => proximoCli
 
 function chavesDuplicadas() {
   const vistos = new Map();
-  for (const l of leadsLista()) { const k = `${l.produtoId}_${l.cpf}`; vistos.set(k, (vistos.get(k) || 0) + 1); }
+  for (const l of leadsLista()) { if (l.copiaGrupo) continue; const k = `${l.produtoId}_${l.cpf}`; vistos.set(k, (vistos.get(k) || 0) + 1); }
   return new Set([...vistos].filter(([, n]) => n > 1).map(([k]) => k));
 }
 
@@ -1325,6 +1325,13 @@ function abrirFicha(leadId, opcoes = {}) {
           console.error('indicacao', e?.code || e);
           jaExistiam++;
         }
+      }
+      // mesmo cliente em outras lojas: quem vendeu tira o cliente das outras (elas ficam como "Perdido · Vendido em outra loja")
+      if (sel.status === 'venda' && lead.status !== 'venda') {
+        L.idsDasOutrasCopias(lead).forEach((idIrmao) => {
+          updateDoc(doc(db, 'leads', idIrmao), { status: 'perdido', motivo: L.MOTIVO_VENDA_OUTRA_LOJA, atualizadoEm: serverTimestamp() })
+            .catch((e) => console.warn('cópia em outra loja', idIrmao, e?.code || e)); // cópia que não existe mais ou que já foi vendida/perdida: ignora
+        });
       }
       m.fechar();
       if (opcoes.fila) setTimeout(() => proximoCliente(lead.id), 300);
@@ -2235,6 +2242,7 @@ function viewImportar() {
     destino.append(
       h('option', { value: '', text: 'O Coordenador divide entre as lojas (padrão)' }),
       h('option', { value: '*', text: 'Direto para os supervisores, dividido igual entre as lojas' }),
+      h('option', { value: '@', text: 'Todos os supervisores ao mesmo tempo (cada loja recebe todos os clientes)' }),
       h('option', { value: '#', text: 'Direto para os consultores que eu marcar (dividido igual)' }),
       ...lojasA.map((l) => h('option', { value: l.id, text: `Direto para o supervisor da loja ${l.nome}` })));
     produto.value = pAtual; destino.value = dAtual;
@@ -2284,7 +2292,7 @@ function viewImportar() {
   produto.addEventListener('change', () => { if (destino.value === '#') desenharConsultores(); });
   const sugerirDestino = () => {
     if (destinoMexido) return;
-    destino.value = L.envioDiretoPadrao(produto.value ? nomeProduto(produto.value) : '', origem.value) ? '*' : '';
+    destino.value = produto.value === 'cnc' ? '@' : L.envioDiretoPadrao(produto.value ? nomeProduto(produto.value) : '', origem.value) ? '*' : '';
     mostrarConsultores();
   };
   produto.addEventListener('change', sugerirDestino);
@@ -2301,7 +2309,7 @@ function viewImportar() {
     if (destino.value !== '#') return null;
     const base = new Map(leadsLista().map((x) => [x.id, x]));
     const naBase = (p.jaNaBase || []).map((x) => base.get(x.id)).filter(Boolean);
-    const mover = naBase.filter((l) => !l.indicacao && l.status === 'novo');
+    const mover = naBase.filter((l) => !l.indicacao && !l.copiaGrupo && l.status === 'novo');
     const cons = consultoresMarcados();
     // quem já é de um consultor marcado continua com ele (só ganha a data de hoje); o resto é dividido em rodízio
     const doMarcado = (l) => cons.find((u) => u.id === l.consultorId);
@@ -2376,6 +2384,7 @@ function viewImportar() {
       novoPreparado = { ...r, loteId, origem: org, produtoId: produto.value, refazer: (retornoApi) => L.prepararLeads(linhas, { ...opcoes, retornoApi }) };
       const rs = r.resumo;
       const plano = planoConsultores(novoPreparado);
+      const nLojasCopia = L.lojasQueAceitam(lojasAtivas(), produto.value).length;
       const moverN = plano ? plano.mover.length : 0;
       novoConteudo.push(
         h('div', { class: 'cartao' },
@@ -2390,11 +2399,12 @@ function viewImportar() {
             rs.ofertasUnidas ? h('li', { text: `${rs.ofertasUnidas} linha(s) com CPF repetido: as ofertas foram unidas no mesmo lead` }) : null,
             rs.atualizar ? h('li', { text: plano ? `${rs.atualizar} já estão na base: os dados serão atualizados` : `${rs.atualizar} já estão na base: só os dados serão atualizados (status, observação e consultor ficam como estão)` }) : null,
             plano ? h('li', { text: plano.cons.length ? `${moverN} ${moverN === 1 ? 'já está' : 'já estão'} na base como "Não contatado" e ${moverN === 1 ? 'passa' : 'passam'} para os consultores marcados${plano.ficam ? `; ${plano.ficam} ${plano.ficam === 1 ? 'já está' : 'já estão'} em atendimento, vendido ou perdido e ${plano.ficam === 1 ? 'fica' : 'ficam'} como está` : ''}` : 'Marque os consultores que vão receber os leads.' }) : null,
+            destino.value === '@' && rs.validas ? h('li', { text: `Cada cliente sobe para ${nLojasCopia} lojas ao mesmo tempo: ${rs.validas} clientes = ${rs.validas * nLojasCopia} leads gravados (${nLojasCopia} supervisores recebem todos)` }) : null,
             rs.jaExistem && !plano ? h('li', { text: `${rs.jaExistem} já entraram nesse produto há menos de ${L.DIAS_BLOQUEIO} dias (ignorados)` }) : null,
             rs.reentradas ? h('li', { text: `${rs.reentradas} já estavam na base há mais de ${L.DIAS_BLOQUEIO} dias e entram de novo como lead novo` }) : null),
           r.ignorados.length ? h('details', {}, h('summary', { text: 'Ver linhas ignoradas' }), h('ul', {}, r.ignorados.slice(0, 50).map((i) => h('li', { text: `Linha ${i.linha}: ${i.motivo}` })), r.ignorados.length > 50 ? h('li', { text: `… e mais ${r.ignorados.length - 50}` }) : null)) : null,
           h('div', { style: 'display:flex;justify-content:flex-end;margin-top:12px' },
-            h('button', { class: 'btn', disabled: (!rs.validas && !rs.atualizar && !moverN) || (plano && !plano.cons.length), text: [rs.validas ? `Importar ${rs.validas} leads` : '', rs.atualizar ? `Atualizar ${rs.atualizar}` : '', moverN ? `Passar ${moverN} já na base` : ''].filter(Boolean).join(' e '), onclick: (e) => importar(e.target) }))));
+            h('button', { class: 'btn', disabled: (!rs.validas && !rs.atualizar && !moverN) || (plano && !plano.cons.length), text: [rs.validas ? (destino.value === '@' ? `Importar ${rs.validas} clientes em ${nLojasCopia} lojas` : `Importar ${rs.validas} leads`) : '', rs.atualizar ? `Atualizar ${rs.atualizar}` : '', moverN ? `Passar ${moverN} já na base` : ''].filter(Boolean).join(' e '), onclick: (e) => importar(e.target) }))));
       if (cartaoMapa) novoConteudo.push(cartaoMapa()); // o resumo vem primeiro; relacionar colunas é só para conferir ou corrigir
     } catch (err) {
       const dica = /NOME e CPF/.test(err.message || '') ? ' Se a planilha tem só CPF, use primeiro o passo 1 (higienizar no Nova Vida).' : '';
@@ -2444,17 +2454,24 @@ function viewImportar() {
       }
       const nomeLote = `${nomeProduto(p.produtoId)} · ${p.origem} · ${agoraBr()}`;
       const lojaIds = L.lojasQueAceitam(lojasAtivas(), p.produtoId).map((x) => x.id);
-      if (destino.value === '*' && !lojaIds.length) { aviso('Não há loja ativa que receba esse produto.', 'erro'); botao.disabled = false; return; }
+      if ((destino.value === '*' || destino.value === '@') && !lojaIds.length) { aviso('Não há loja ativa que receba esse produto.', 'erro'); botao.disabled = false; return; }
       const plano = planoConsultores(p);
       if (plano && !plano.cons.length) { aviso('Marque pelo menos um consultor.', 'erro'); botao.disabled = false; return; }
       if (plano && plano.cons.some((u) => !u.lojaId || !L.lojaAceita(estado.lojas.find((x) => x.id === u.lojaId), p.produtoId))) { aviso('Tem consultor marcado de uma loja que não recebe esse produto.', 'erro'); botao.disabled = false; return; }
-      if (destino.value && destino.value !== '*' && destino.value !== '#' && !L.lojaAceita(estado.lojas.find((x) => x.id === destino.value), p.produtoId)) { aviso('Essa loja não recebe esse produto. Escolha outra loja ou divida entre as lojas.', 'erro'); botao.disabled = false; return; }
-      const lojaDe = plano ? plano.donosNovos.map((u) => u.lojaId) : L.destinoDosLeads(p.leads.length, destino.value, lojaIds);
+      if (destino.value && destino.value !== '*' && destino.value !== '@' && destino.value !== '#' && !L.lojaAceita(estado.lojas.find((x) => x.id === destino.value), p.produtoId)) { aviso('Essa loja não recebe esse produto. Escolha outra loja ou divida entre as lojas.', 'erro'); botao.disabled = false; return; }
+      const emCopias = destino.value === '@' && !plano;
+      if (emCopias && p.leads.length) {
+        const total = p.leads.length * lojaIds.length;
+        if (!(await confirmar('Mesmo cliente em todas as lojas', `${p.leads.length} clientes vão para ${lojaIds.length} lojas: serão gravados ${total} leads (cada loja recebe todos). Confirmar?`, 'Importar'))) { botao.disabled = false; return; }
+      }
+      const lojaDe = plano ? plano.donosNovos.map((u) => u.lojaId) : emCopias ? [] : L.destinoDosLeads(p.leads.length, destino.value, lojaIds);
+      const aGravar = emCopias ? L.copiasPorLoja(p.leads, lojaIds) : p.leads.map((l, i) => ({ ...l, lojaId: lojaDe[i] }));
       const direto = Boolean(destino.value);
       const ops = [[doc(db, 'lotes', p.loteId), { nome: nomeLote, produtoId: p.produtoId, origem: p.origem, total: p.leads.length, criadoEm: serverTimestamp(), criadoPor: estado.me.nome }, 'set']];
-      p.leads.forEach((l, i) => ops.push([doc(db, 'leads', l.id), {
+      aGravar.forEach((l, i) => ops.push([doc(db, 'leads', l.id), {
         nome: l.nome, cpf: l.cpf, telefone: l.telefone, produtoId: l.produtoId, loteId: l.loteId, origem: l.origem, extras: l.extras, ord: l.ord,
-        lojaId: lojaDe[i], ...(direto ? { enviadoEm: serverTimestamp() } : {}), ...(plano ? { atribuidoEm: serverTimestamp() } : {}), consultorId: plano ? plano.donosNovos[i].id : null, status: 'novo', motivo: '', obs: '', vendaEm: '', indicacoes: [], indicacao: false, indicadoPor: '', indicadoDe: '',
+        ...(l.copiaGrupo ? { copiaGrupo: l.copiaGrupo, copiasLojas: l.copiasLojas } : {}),
+        lojaId: l.lojaId, ...(direto ? { enviadoEm: serverTimestamp() } : {}), ...(plano ? { atribuidoEm: serverTimestamp() } : {}), consultorId: plano ? plano.donosNovos[i].id : null, status: 'novo', motivo: '', obs: '', vendaEm: '', indicacoes: [], indicacao: false, indicadoPor: '', indicadoDe: '',
         criadoEm: serverTimestamp(), hist: [],
         ...(nvStatus.has(l.cpf) ? { higienizadoEm: serverTimestamp(), nvStatus: nvStatus.get(l.cpf) } : {}),
       }, 'set']));
@@ -2462,21 +2479,25 @@ function viewImportar() {
       // quem já está na base como "Não contatado" muda de consultor (e de loja); o relógio recomeça com o novo consultor
       const mudancaDe = new Map((plano?.mover || []).map((l, k) => [l.id, { consultorId: plano.donosMovidos[k].id, lojaId: plano.donosMovidos[k].lojaId, atribuidoEm: serverTimestamp(), enviadoEm: serverTimestamp(), redistribuidoEm: serverTimestamp(), lojasPassadas: [] }]));
       for (const u of (p.atualizacoes || [])) {
-        const velho = atual.get(u.id);
-        if (!velho) continue;
-        const extrasNovos = { ...(u.mapeado ? L.limparChavesDeImportacao(velho.extras) : L.limparRotulosAntigos(velho.extras || {}, u.extras)), ...u.extras }; // troca o nome cru da planilha (EMPRESTIMO, NASC…) pelo nome bonito
-        const dados = { extras: extrasNovos, dadosAtualizadosEm: serverTimestamp() };
-        if (nvStatus.has(u.cpf)) { dados.higienizadoEm = serverTimestamp(); dados.nvStatus = nvStatus.get(u.cpf); }
-        if (u.telefone) dados.telefone = u.telefone;
-        if (mudancaDe.has(u.id)) { Object.assign(dados, mudancaDe.get(u.id)); mudancaDe.delete(u.id); }
-        ops.push([doc(db, 'leads', u.id), dados, 'update']);
+        const primeiro = atual.get(u.id);
+        if (!primeiro) continue;
+        // mesmo cliente em várias lojas: os dados novos vão para todas as cópias
+        const alvos = primeiro.copiaGrupo ? leadsLista().filter((x) => x.copiaGrupo === primeiro.copiaGrupo) : [primeiro];
+        for (const velho of alvos) {
+          const extrasNovos = { ...(u.mapeado ? L.limparChavesDeImportacao(velho.extras) : L.limparRotulosAntigos(velho.extras || {}, u.extras)), ...u.extras }; // troca o nome cru da planilha (EMPRESTIMO, NASC…) pelo nome bonito
+          const dados = { extras: extrasNovos, dadosAtualizadosEm: serverTimestamp() };
+          if (nvStatus.has(u.cpf)) { dados.higienizadoEm = serverTimestamp(); dados.nvStatus = nvStatus.get(u.cpf); }
+          if (u.telefone) dados.telefone = u.telefone;
+          if (mudancaDe.has(velho.id)) { Object.assign(dados, mudancaDe.get(velho.id)); mudancaDe.delete(velho.id); }
+          ops.push([doc(db, 'leads', velho.id), dados, 'update']);
+        }
       }
       for (const [id, mudanca] of mudancaDe) ops.push([doc(db, 'leads', id), mudanca, 'update']);
       const passados = plano ? plano.mover.length : 0;
       if (!p.leads.length) ops.shift(); // sem lead novo, não cria lote vazio
       await gravarEmLotes(ops);
       aviso(plano ? `${[p.leads.length ? `${p.leads.length} leads importados` : '', passados ? `${passados} leads passados` : ''].filter(Boolean).join(' e ')}: dividido entre ${plano.cons.length} ${plano.cons.length === 1 ? 'consultor' : 'consultores'}.`
-        : p.atualizacoes?.length && !p.leads.length ? `${p.atualizacoes.length} leads atualizados.` : direto ? `${p.leads.length} leads importados e enviados direto aos supervisores.` : `${p.leads.length} leads importados.`);
+        : p.atualizacoes?.length && !p.leads.length ? `${p.atualizacoes.length} leads atualizados.` : emCopias ? `${p.leads.length} clientes enviados para ${lojaIds.length} lojas (${aGravar.length} leads).` : direto ? `${p.leads.length} leads importados e enviados direto aos supervisores.` : `${p.leads.length} leads importados.`);
       estado.importarEmUso = false;
       estado.aba = plano ? 'leads' : 'distribuir';
       telaApp();
@@ -2563,7 +2584,7 @@ function viewImportar() {
     h('p', { class: 'dica', text: 'A planilha precisa ter as colunas NOME e CPF. Telefone é opcional; as outras colunas ficam guardadas na ficha do lead.' }),
     h('div', { class: 'linha', style: 'align-items:flex-start' }, campo('1. Produto', produto), campo('2. De onde vieram esses leads?', origem, 'Obrigatório. Aparece em cada lead.')),
     h('div', { class: 'linha' }, campo('3. Planilha (.xlsx ou .csv)', arquivo)),
-    h('div', { class: 'linha' }, campo('4. Para onde vão esses leads?', destino, 'CLT do Vende Aí (simulação BMG aprovada) vai direto para o supervisor distribuir aos consultores.')),
+    h('div', { class: 'linha' }, campo('4. Para onde vão esses leads?', destino, 'CNC sobe para todas as lojas ao mesmo tempo. CLT do Vende Aí (simulação BMG aprovada) vai direto para o supervisor distribuir aos consultores.')),
     listaConsultores,
     h('details', { class: 'avancado' }, h('summary', { text: 'Opções avançadas' }),
       h('div', { class: 'linha' }, campo('Retorno do Nova Vida (opcional)', arquivoNv, 'Junto, os dados do Nova Vida entram na ficha e o valor do empréstimo continua o do fornecedor.')),

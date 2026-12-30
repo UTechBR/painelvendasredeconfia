@@ -191,6 +191,7 @@ service cloud.firestore {
             && resource.data.status == 'novo'
             && resource.data.lojaId is string
             && resource.data.get('indicacao', false) == false
+            && resource.data.get('copiaGrupo', '') == ''
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lojaId', 'enviadoEm', 'lojasPassadas'])
             && request.resource.data.lojaId is string
             && request.resource.data.lojaId != resource.data.lojaId)
@@ -204,6 +205,18 @@ service cloud.firestore {
             && resource.data.get('loteId', '').matches('lbmg[0-9]{8}')
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lojaId', 'enviadoEm'])
             && request.resource.data.lojaId is string)
+
+        // Mesmo cliente em várias lojas (ex.: CNC): quando uma loja fecha a venda da sua cópia, as cópias das outras lojas
+        // passam para "Perdido · Vendido em outra loja". Só vale se a cópia de quem pede (mesmo grupo) já está como venda.
+        || ((ehSupervisor() || ehConsultor())
+            && resource.data.get('copiaGrupo', '') != ''
+            && resource.data.lojaId != eu().lojaId
+            && !(resource.data.status in ['venda', 'perdido'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'motivo', 'atualizadoEm'])
+            && request.resource.data.status == 'perdido'
+            && request.resource.data.motivo == 'Vendido em outra loja'
+            && getAfter(/databases/$(database)/documents/leads/$(resource.data.copiaGrupo + '_' + eu().lojaId)).data.status == 'venda'
+            && getAfter(/databases/$(database)/documents/leads/$(resource.data.copiaGrupo + '_' + eu().lojaId)).data.get('copiaGrupo', '') == resource.data.copiaGrupo)
 
         // Supervisor e consultor trabalham o lead (status, observação, venda).
         || (((ehSupervisor() && resource.data.lojaId == eu().lojaId)

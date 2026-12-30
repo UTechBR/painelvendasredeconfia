@@ -832,6 +832,18 @@ export function destinoDosLeads(total, destino, lojaIds) {
   return quant.flatMap((q, i) => Array(q).fill(lojaIds[i]));
 }
 
+// Mesmo cliente em várias lojas (ex.: CNC): cada loja recebe a sua cópia do lead, para todas tentarem o mesmo cliente.
+// A cópia tem id `<id do cliente>_<loja>`; `copiaGrupo` liga as cópias e `copiasLojas` diz em quais lojas elas foram criadas.
+export const MOTIVO_VENDA_OUTRA_LOJA = 'Vendido em outra loja';
+export function copiasPorLoja(leads, lojaIds) {
+  return leads.flatMap((l) => lojaIds.map((lojaId) => ({ ...l, id: `${l.id}_${lojaId}`, copiaGrupo: l.id, copiasLojas: lojaIds, lojaId })));
+}
+// ids das cópias do mesmo cliente nas OUTRAS lojas (só as que foram criadas de verdade)
+export function idsDasOutrasCopias(lead) {
+  if (!lead?.copiaGrupo || !Array.isArray(lead.copiasLojas)) return [];
+  return lead.copiasLojas.filter((lj) => lj !== lead.lojaId).map((lj) => `${lead.copiaGrupo}_${lj}`);
+}
+
 // Loja que só recebe alguns produtos (ex.: só CNC): loja.produtos = ['cnc']. Vazio ou ausente = recebe todos.
 export const lojaAceita = (loja, produtoId) => { const p = loja?.produtos; return !Array.isArray(p) || p.length === 0 || p.includes(produtoId); };
 export const lojasQueAceitam = (lojas, produtoId) => lojas.filter((l) => lojaAceita(l, produtoId));
@@ -839,7 +851,7 @@ export const lojasQueAceitam = (lojas, produtoId) => lojas.filter((l) => lojaAce
 // Leads de uma loja que ela não recebe mais (produto fora da lista) e que ainda esperam contato: saem para as outras lojas.
 // Indicação não sai (pertence à venda da loja). Divide igual, por produto, entre as lojas ativas que recebem o produto.
 export function leadsForaDaLoja(leads, loja) {
-  return leads.filter((l) => !l.indicacao && l.lojaId === loja.id && l.status === 'novo' && !lojaAceita(loja, l.produtoId));
+  return leads.filter((l) => !l.indicacao && !l.copiaGrupo && l.lojaId === loja.id && l.status === 'novo' && !lojaAceita(loja, l.produtoId));
 }
 export function redistribuirLeads(leads, lojasAtivasLista, deLojaId) {
   const porProduto = new Map();
